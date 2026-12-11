@@ -1843,10 +1843,32 @@ async function appendEvent(env2, level, tag, message) {
     });
     if (list.length > MAX_EVENTS) list.length = MAX_EVENTS;
     await env2.STATE.put(KEY_EVENTS, JSON.stringify(list));
-  } catch {
+  } catch (e) {
+    console.error("[store] appendEvent failed", e);
   }
 }
 __name(appendEvent, "appendEvent");
+async function probeStore(env2) {
+  const probe = { bound: !!env2.STATE, snapshot_key: KEY_SNAP, events_key: KEY_EVENTS };
+  if (!env2.STATE) return probe;
+  try {
+    const raw = await env2.STATE.get(KEY_EVENTS, "text");
+    probe.events_raw_len = raw ? raw.length : 0;
+    const arr = raw ? JSON.parse(raw) : [];
+    probe.events_count = Array.isArray(arr) ? arr.length : null;
+    probe.events_latest_ts = Array.isArray(arr) && arr[0] ? arr[0].ts : null;
+  } catch (e) {
+    probe.events_error = String(e.message);
+  }
+  try {
+    const raw = await env2.STATE.get(KEY_SNAP, "text");
+    probe.snapshot_raw_len = raw ? raw.length : 0;
+  } catch (e) {
+    probe.snapshot_error = String(e.message);
+  }
+  return probe;
+}
+__name(probeStore, "probeStore");
 async function readEvents(env2) {
   try {
     const raw = await env2.STATE.get(KEY_EVENTS, "text");
@@ -1972,11 +1994,29 @@ var index_default = {
           jwt_expires_at: snap.jwt_expires_at,
           last_error: snap.last_error
         },
-        events: events.slice(0, 40)
+        events: events.slice(0, 40),
+        events_count: events.length,
+        debug: await probeStore(env2)
       });
     }
     if (path === "/api/health") {
       return json({ ok: true, service: "teleagent-keepalive", ts: Date.now() });
+    }
+    if (path === "/api/debug") {
+      if (needAuth && !authOk) return json({ error: "unauthorized" }, 401);
+      try {
+        const probe = await probeStore(env2);
+        if (url.searchParams.get("write") === "1" && env2.STATE) {
+          const key = "debug:probe";
+          const ts = (/* @__PURE__ */ new Date()).toISOString();
+          await env2.STATE.put(key, ts);
+          const back = await env2.STATE.get(key, "text");
+          probe.write_test = { ok: back === ts, wrote: ts, read_back: back };
+        }
+        return json({ ok: true, ...probe });
+      } catch (e) {
+        return json({ ok: false, error: "debug_failed: " + String(e.message).slice(0, 200) }, 500);
+      }
     }
     if (path === "/api/tick" && request.method === "POST") {
       if (needAuth && !authOk) return json({ error: "unauthorized" }, 401);
@@ -2105,10 +2145,12 @@ code{font-size:12px;word-break:break-all}.muted{opacity:.65}
 <button onclick="act('/api/tick','POST')">\u7ACB\u5373\u4FDD\u6D3B\u4E00\u8F6E</button>
 <button onclick="act('/api/power','POST',{action:'restart'})">\u91CD\u542F\u4E91\u7535\u8111</button>
 <button onclick="toggle()">\u6682\u505C/\u6062\u590D\u4FDD\u6D3B</button>
+<button onclick="act('/api/debug?write=1','GET')">KV\u8BCA\u65AD</button>
 </div>
 <p class="muted" id="actionNote"></p>
 <h2>\u6700\u8FD1\u4E8B\u4EF6</h2>
 <div class="card"><table id="events"><thead><tr><th>\u65F6\u95F4</th><th>\u6765\u6E90</th><th>\u5185\u5BB9</th></tr></thead><tbody></tbody></table></div>
+<p class="muted" id="eventNote"></p>
 <script>
 const stateText=${JSON.stringify(STATUS_TEXT)};
 async function jsonFetch(path,opt){const r=await fetch(path,opt);if(r.status===401){location.reload();throw new Error('\u9700\u8981\u767B\u5F55')}const txt=await r.text();let d;try{d=JSON.parse(txt)}catch(e){throw new Error('\u54CD\u5E94\u975EJSON(HTTP '+r.status+'): '+txt.slice(0,200))}if(!r.ok&&d&&!d.error)d.error='HTTP '+r.status;return d}
@@ -2122,7 +2164,9 @@ document.getElementById('status').innerHTML='<div class="kv">'+
  row('JWT \u6765\u6E90',esc(k.jwt_source))+row('JWT \u5230\u671F',k.jwt_expires_at?new Date(k.jwt_expires_at).toLocaleString():'-')+
  row('\u4E0A\u6B21\u9519\u8BEF',esc(k.last_error||'-'))+'</div>';
 const tb=document.querySelector('#events tbody');tb.innerHTML='';
-(d.events||[]).forEach(e=>{const tr=document.createElement('tr');tr.innerHTML='<td>'+new Date(e.ts).toLocaleString()+'</td><td>'+esc(e.tag)+'</td><td class="lvl-'+esc(e.level)+'">'+esc(e.message)+'</td>';tb.appendChild(tr)});
+const evs=d.events||[];const dbg=d.debug||{};
+evs.forEach(e=>{const tr=document.createElement('tr');tr.innerHTML='<td>'+new Date(e.ts).toLocaleString()+'</td><td>'+esc(e.tag)+'</td><td class="lvl-'+esc(e.level)+'">'+esc(e.message)+'</td>';tb.appendChild(tr)});
+document.getElementById('eventNote').textContent=evs.length?('\u5171 '+evs.length+' \u6761'):('\u4E8B\u4EF6\u65E5\u5FD7\u4E3A\u7A7A\uFF1BKV '+(dbg.bound?'\u5DF2\u7ED1\u5B9A':'\u672A\u7ED1\u5B9A')+'\uFF0C\u4E8B\u4EF6\u952E\u957F\u5EA6 '+(dbg.events_raw_len||0)+(dbg.events_error?'\uFF0C\u8BFB\u53D6\u9519\u8BEF: '+dbg.events_error:''));
 }catch(e){document.getElementById('status').textContent='\u52A0\u8F7D\u5931\u8D25: '+e.message}}
 function row(k,v){return '<b>'+k+'</b><div>'+v+'</div>'}
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
