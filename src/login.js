@@ -241,6 +241,7 @@ export class Login {
     const cbLoc = cbRes.headers.get('location');
     this.diagLog(`回跳首响: ${cbRes.status} location=${cbLoc || '(none)'} cookie=[${Object.keys(jar).join(',')}]`);
     if (jar.operationToken) {
+      this.diagLog(`已换取 operationToken（回跳 cookie，len ${jar.operationToken.length}）`);
       this.log('已换取 operationToken');
       return { operationToken: jar.operationToken };
     }
@@ -273,8 +274,18 @@ export class Login {
       const i = nv.indexOf('=');
       if (i > 0) {
         const k = nv.slice(0, i).trim();
-        jar[k] = nv.slice(i + 1);
-        this.diagLog(`cookie${tag ? '[' + tag + ']' : ''}: ${k} (len ${jar[k].length})`);
+        const v = nv.slice(i + 1);
+        // 同一响应里服务端会连发多个同名 Set-Cookie，后面两个空值是清除指令。
+        // 不能让空值覆盖前面已经拿到的有效 JWT（否则 token 被冲成空串，白跑整条跳转链）。
+        if (v && (!jar[k] || v.length > jar[k].length)) {
+          jar[k] = v;
+          this.diagLog(`cookie${tag ? '[' + tag + ']' : ''}: ${k} (len ${v.length}) accepted`);
+        } else if (!(k in jar)) {
+          jar[k] = v;
+          this.diagLog(`cookie${tag ? '[' + tag + ']' : ''}: ${k} (len 0) stored-empty`);
+        } else {
+          this.diagLog(`cookie${tag ? '[' + tag + ']' : ''}: ${k} (len 0) skipped, kept ${jar[k].length}`);
+        }
       }
     }
   }
