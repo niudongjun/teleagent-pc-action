@@ -100,11 +100,45 @@ async function keepaliveTick(env) {
   return { ok: result.patch.state === 'online', state: result.patch.state, cycles: snap.cycles, healed: snap.healed };
 }
 
+// ---------- 随机间隔调度 ----------
+// Cron 最小粒度 1 分钟，无法直接设随机 cron。做法：Cron 每分钟“巡检”，
+// 但只有当前时间 >= next_due_at 才真正发一轮保活请求，随后排入下一次随机间隔。
+// 默认 60~240 秒（1~4 分钟），可用 KEEPALIVE_MIN_SEC / KEEPALIVE_MAX_SEC 覆盖。
+function clampInt(v, fallback, min, max) {
+  const n = parseInt(v, 10);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, n));
+}
+
+async function scheduleNext(env, snap) {
+  const minSec = clampInt(env.KEEPALIVE_MIN_SEC, 60, 10, 3600);
+  const maxSec = clampInt(env.KEEPALIVE_MAX_SEC, 240, minSec, 3600);
+  const span = Math.max(0, maxSec - minSec);
+  const sec = minSec + Math.floor(Math.random() * (span + 1));
+  snap.last_interval_sec = sec;
+  snap.next_due_at = Date.now() + sec * 1000;
+  await writeSnapshot(env, snap);
+  return sec;
+}
+
+// Cron 每轮调用：未到排期则跳过；到点则执行并重排下一次。
+async function scheduledTick(env) {
+  const snap = await readSnapshot(env);
+  if (snap.enabled === false) return keepaliveTick(env); // 暂停态直接走禁用分支
+  const now = Date.now();
+  if (snap.next_due_at && now < snap.next_due_at) {
+    return { skipped: true, reason: 'not_due', wait_sec: Math.ceil((snap.next_due_at - now) / 1000) };
+  }
+  const result = await keepaliveTick(env);
+  await scheduleNext(env, await readSnapshot(env));
+  return result;
+}
+
 // ---------- Scheduled handler ----------
 export default {
   async scheduled(controller, env, ctx) {
     ctx.waitUntil(
-      keepaliveTick(env).catch((e) => console.error('[Cron] 未捕获异常', e)),
+      scheduledTick(env).catch((e) => console.error('[Cron] 未捕获异常', e)),
     );
   },
 
@@ -139,6 +173,9 @@ export default {
           jwt_source: snap.jwt_source,
           jwt_expires_at: snap.jwt_expires_at,
           last_error: snap.last_error,
+          next_due_at: snap.next_due_at,
+          last_interval_sec: snap.last_interval_sec,
+          interval_range: [clampInt(env.KEEPALIVE_MIN_SEC, 60, 10, 3600), clampInt(env.KEEPALIVE_MAX_SEC, 240, 10, 3600)],
         },
         events: events.slice(0, 40),
         events_count: events.length,
@@ -168,7 +205,10 @@ export default {
       if (needAuth && !authOk) return json({ error: 'unauthorized' }, 401);
       if (!env.ALLOW_MANUAL_TICK) return json({ error: '手动触发未开启（设 ALLOW_MANUAL_TICK=1）' }, 403);
       // 登录/换票链路较慢，放后台执行，避免请求超时返回非 JSON 错误页
-      ctx.waitUntil(keepaliveTick(env).catch((e) => console.error('[tick]', e)));
+      ctx.waitUntil((async () => {
+        await keepaliveTick(env);
+        await scheduleNext(env, await readSnapshot(env)); // 手动执行后同样重排，避免与 Cron 撞车
+      })().catch((e) => console.error('[tick]', e)));
       return json({ ok: true, queued: true, note: '已后台触发，请稍后查看状态与日志' });
     }
     if (path === '/api/open' && request.method === 'POST') {
@@ -282,7 +322,7 @@ button{font:inherit;padding:6px 14px;border:1px solid #8886;border-radius:8px;ba
 code{font-size:12px;word-break:break-all}.muted{opacity:.65}
 </style></head><body>
 <h1>TeleAgent 保活 · Cloudflare Workers</h1>
-<p class="muted">Cron 每分钟一轮：instance/list → 心跳 → 换票；关机自动下发开机。状态每 15 秒刷新。</p>
+<p class="muted">Cron 每分钟巡检，按随机间隔（默认 1~4 分钟）发一轮保活：instance/list → 心跳 → 换票；关机自动下发开机。随机间隔可规避平台固定频率审计。状态每 15 秒刷新。</p>
 <div class="card" id="status">加载中…</div>
 <h2>操作</h2>
 <div id="actions">
@@ -305,6 +345,9 @@ document.getElementById('status').innerHTML='<div class="kv">'+
  row('保活轮数',esc(k.cycles))+row('心跳次数',esc(k.heartbeats))+row('自愈次数',esc(k.healed))+
  row('上次换票',k.last_ticket_at?new Date(k.last_ticket_at).toLocaleString():'-')+
  row('上次运行',k.last_run_at?new Date(k.last_run_at).toLocaleString():'-')+
+ row('下次执行',k.next_due_at?new Date(k.next_due_at).toLocaleString():'-')+
+ row('上次间隔',k.last_interval_sec?esc(k.last_interval_sec)+' 秒':'-')+
+ row('间隔范围',esc((k.interval_range||[]).join('~'))+' 秒')+
  row('JWT 来源',esc(k.jwt_source))+row('JWT 到期',k.jwt_expires_at?new Date(k.jwt_expires_at).toLocaleString():'-')+
  row('上次错误',esc(k.last_error||'-'))+'</div>';
 const tb=document.querySelector('#events tbody');tb.innerHTML='';
