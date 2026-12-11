@@ -25,6 +25,15 @@ export class Login {
     this.API = (env.LOGIN_API || 'https://www.teleai.com.cn/teleai-api').replace(/\/+$/, '');
     this.UA = env.UA || 'Mozilla/5.0';
     this.log = log;
+    this.diag = [];
+  }
+
+  // 诊断行同时写 Workers 控制台和内存数组；失败时由入口同步进 KV 事件日志
+  diagLog(msg) {
+    const line = String(msg).slice(0, 280);
+    this.diag.push(line);
+    if (this.diag.length > 40) this.diag.shift();
+    try { console.log('[Login]', line); } catch {}
   }
 
   async req(url, { method = 'POST', body, headers = {}, redirect } = {}) {
@@ -230,7 +239,7 @@ export class Login {
     const jar = {};
     this.collectCookies(cbRes, jar, 'cb');
     const cbLoc = cbRes.headers.get('location');
-    console.log(`[Login] 回跳首响: ${cbRes.status} location=${cbLoc || '(none)'} cookie=[${Object.keys(jar).join(',')}]`);
+    this.diagLog(`回跳首响: ${cbRes.status} location=${cbLoc || '(none)'} cookie=[${Object.keys(jar).join(',')}]`);
     if (jar.operationToken) {
       this.log('已换取 operationToken');
       return { operationToken: jar.operationToken };
@@ -265,7 +274,7 @@ export class Login {
       if (i > 0) {
         const k = nv.slice(0, i).trim();
         jar[k] = nv.slice(i + 1);
-        console.log(`[Login] cookie${tag ? '[' + tag + ']' : ''}: ${k} (len ${jar[k].length})`);
+        this.diagLog(`cookie${tag ? '[' + tag + ']' : ''}: ${k} (len ${jar[k].length})`);
       }
     }
   }
@@ -325,7 +334,7 @@ export class Login {
       });
       const loc = res.headers.get('location');
       const locText = loc ? new URL(loc, current).toString().slice(0, 160) : '(none)';
-      console.log(`[Login] hop${hop + 1}: ${res.status} ${u.host}${u.pathname.slice(0, 60)} loc=${locText} cookie=[${Object.keys(jar).join(',')}]`);
+      this.diagLog(`hop${hop + 1}: ${res.status} ${u.host}${u.pathname.slice(0, 60)} loc=${locText} cookie=[${Object.keys(jar).join(',')}]`);
       this.collectCookies(res, jar, `hop${hop + 1}`);
       if (jar.operationToken) { this.log(`已换取 operationToken（hop${hop + 1} cookie）`); return jar.operationToken; }
       if (loc) {
@@ -336,11 +345,11 @@ export class Login {
       try { html = await res.text(); } catch {}
       const bodyTok = this.tokenFromText(html);
       if (bodyTok) { this.log(`已换取 operationToken（hop${hop + 1} 响应体）`); return bodyTok; }
-      console.log(`[Login] hop${hop + 1} 响应体前200字: ${html.slice(0, 200).replace(/\s+/g, ' ')}`);
+      this.diagLog(`hop${hop + 1} 响应体前200字: ${html.slice(0, 200).replace(/\s+/g, ' ')}`);
       const m = html.match(/window\.location(?:\.href)?\s*=\s*['"]([^'"]+)['"]/) || html.match(/location\.replace\(\s*['"]([^'"]+)['"]\s*\)/);
       if (m) { current = new URL(m[1], current).toString(); continue; }
       if (res.status >= 300 && res.status < 400 && loc) { current = new URL(loc, current).toString(); continue; }
-      console.log(`[Login] hop${hop + 1} 终止：无 token、无 JS 跳转、无可跟随 Location`);
+      this.diagLog(`hop${hop + 1} 终止：无 token、无 JS 跳转、无可跟随 Location`);
       break;
     }
     throw new Error('跳转链未拿到 operationToken（详见上方 hop 日志）');
