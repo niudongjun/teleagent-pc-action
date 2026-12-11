@@ -7,12 +7,21 @@ compatibility_flags = ["nodejs_compat"]
 [triggers]
 crons = ["* * * * *"]
 
-# 状态存储 KV：在 Cloudflare 界面绑定（Settings -> Bindings -> Add -> KV namespace）
-# Variable name 必须填 STATE，namespace 选你新建的 KV。这样不必把 namespace ID 写进仓库。
+# 状态存储：JWT、保活状态快照、事件日志
+# TODO: 把下面的 id 换成你真实的 KV namespace ID（32 位十六进制）。
+# 替换前 GitHub Builds / wrangler deploy 会因占位符部署失败；旧版本仍在线。
+[[kv_namespaces]]
+binding = "STATE"
+id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
 
-# 变量（非敏感，可直接写这里）
+# 敏感凭证不要写进本文件，继续在 Cloudflare 界面 Secrets 配置：
+#   TA_ACCOUNT / TA_PASSWORD / TA_JWT / PANEL_PASSWORD
+
+# 变量（非敏感；原先在界面设过的值会被部署覆盖，所以写在这里）
 [vars]
 MGR_BASE = "https://agent.teleai.com.cn/teleagent-manager/v1"
 LOGIN_API = "https://www.teleai.com.cn/teleai-api"
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/137.0.0.0 Safari/537.36"
 STATUS_TEXT = "100=运行中,4=运行中,3=已关机,5=排队中"
+ALLOW_MANUAL_TICK = "1"   # 立即保活 / KV诊断按钮；不想开放改为 "0"
+ALLOW_POWER = "1"         # 重启云电脑按钮；不想开放改为 "0"
