@@ -1,0 +1,20 @@
+name = "teleagent-keepalive"
+main = "src/index.js"
+compatibility_date = "2025-06-01"
+compatibility_flags = ["nodejs_compat"]
+
+# 每分钟触发一轮保活（Workers Cron 最小粒度 = 1 分钟）
+[triggers]
+crons = ["* * * * *"]
+
+# 状态存储：JWT、保活状态快照、事件日志
+[[kv_namespaces]]
+binding = "STATE"
+id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
+
+# 变量（非敏感，可直接写这里）
+[vars]
+MGR_BASE = "https://agent.teleai.com.cn/teleagent-manager/v1"
+LOGIN_API = "https://www.teleai.com.cn/teleai-api"
+UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/137.0.0.0 Safari/537.36"
+STATUS_TEXT = "100=运行中,4=运行中,3=已关机,5=排队中"
