@@ -7,7 +7,7 @@ import { runRound, resolveInstance, platformAction, serviceStatus, STATUS_TEXT }
 import {
   readSnapshot, writeSnapshot, defaultSnapshot,
   readJwt, writeJwt, clearJwt, jwtExpiry,
-  appendEvent, readEvents,
+  appendEvent, readEvents, probeStore,
 } from './store.js';
 
 const logLine = (env, tag, msg) => {
@@ -140,10 +140,28 @@ export default {
           last_error: snap.last_error,
         },
         events: events.slice(0, 40),
+        events_count: events.length,
+        debug: await probeStore(env),
       });
     }
     if (path === '/api/health') {
       return json({ ok: true, service: 'teleagent-keepalive', ts: Date.now() });
+    }
+    if (path === '/api/debug') {
+      if (needAuth && !authOk) return json({ error: 'unauthorized' }, 401);
+      try {
+        const probe = await probeStore(env);
+        if (url.searchParams.get('write') === '1' && env.STATE) {
+          const key = 'debug:probe';
+          const ts = new Date().toISOString();
+          await env.STATE.put(key, ts);
+          const back = await env.STATE.get(key, 'text');
+          probe.write_test = { ok: back === ts, wrote: ts, read_back: back };
+        }
+        return json({ ok: true, ...probe });
+      } catch (e) {
+        return json({ ok: false, error: 'debug_failed: ' + String(e.message).slice(0, 200) }, 500);
+      }
     }
     if (path === '/api/tick' && request.method === 'POST') {
       if (needAuth && !authOk) return json({ error: 'unauthorized' }, 401);
@@ -270,10 +288,12 @@ code{font-size:12px;word-break:break-all}.muted{opacity:.65}
 <button onclick="act('/api/tick','POST')">立即保活一轮</button>
 <button onclick="act('/api/power','POST',{action:'restart'})">重启云电脑</button>
 <button onclick="toggle()">暂停/恢复保活</button>
+<button onclick="act('/api/debug?write=1','GET')">KV诊断</button>
 </div>
 <p class="muted" id="actionNote"></p>
 <h2>最近事件</h2>
 <div class="card"><table id="events"><thead><tr><th>时间</th><th>来源</th><th>内容</th></tr></thead><tbody></tbody></table></div>
+<p class="muted" id="eventNote"></p>
 <script>
 const stateText=${JSON.stringify(STATUS_TEXT)};
 async function jsonFetch(path,opt){const r=await fetch(path,opt);if(r.status===401){location.reload();throw new Error('需要登录')}const txt=await r.text();let d;try{d=JSON.parse(txt)}catch(e){throw new Error('响应非JSON(HTTP '+r.status+'): '+txt.slice(0,200))}if(!r.ok&&d&&!d.error)d.error='HTTP '+r.status;return d}
@@ -287,7 +307,9 @@ document.getElementById('status').innerHTML='<div class="kv">'+
  row('JWT 来源',esc(k.jwt_source))+row('JWT 到期',k.jwt_expires_at?new Date(k.jwt_expires_at).toLocaleString():'-')+
  row('上次错误',esc(k.last_error||'-'))+'</div>';
 const tb=document.querySelector('#events tbody');tb.innerHTML='';
-(d.events||[]).forEach(e=>{const tr=document.createElement('tr');tr.innerHTML='<td>'+new Date(e.ts).toLocaleString()+'</td><td>'+esc(e.tag)+'</td><td class="lvl-'+esc(e.level)+'">'+esc(e.message)+'</td>';tb.appendChild(tr)});
+const evs=d.events||[];const dbg=d.debug||{};
+evs.forEach(e=>{const tr=document.createElement('tr');tr.innerHTML='<td>'+new Date(e.ts).toLocaleString()+'</td><td>'+esc(e.tag)+'</td><td class="lvl-'+esc(e.level)+'">'+esc(e.message)+'</td>';tb.appendChild(tr)});
+document.getElementById('eventNote').textContent=evs.length?('共 '+evs.length+' 条'):('事件日志为空；KV '+(dbg.bound?'已绑定':'未绑定')+'，事件键长度 '+(dbg.events_raw_len||0)+(dbg.events_error?'，读取错误: '+dbg.events_error:''));
 }catch(e){document.getElementById('status').textContent='加载失败: '+e.message}}
 function row(k,v){return '<b>'+k+'</b><div>'+v+'</div>'}
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
