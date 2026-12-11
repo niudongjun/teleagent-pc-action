@@ -12,7 +12,7 @@ crons = ["* * * * *"]
 # 替换前 GitHub Builds / wrangler deploy 会因占位符部署失败；旧版本仍在线。
 [[kv_namespaces]]
 binding = "STATE"
-id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
+id = "d09b2b6327d645aaa33493982a83122b"
 
 # 敏感凭证不要写进本文件，继续在 Cloudflare 界面 Secrets 配置：
 #   TA_ACCOUNT / TA_PASSWORD / TA_JWT / PANEL_PASSWORD
@@ -25,3 +25,4 @@ UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/137.0.
 STATUS_TEXT = "100=运行中,4=运行中,3=已关机,5=排队中"
 ALLOW_MANUAL_TICK = "1"   # 立即保活 / KV诊断按钮；不想开放改为 "0"
 ALLOW_POWER = "1"         # 重启云电脑按钮；不想开放改为 "0"
+TA_ACCOUNT = "niudongjun"
