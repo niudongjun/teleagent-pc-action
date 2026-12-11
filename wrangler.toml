@@ -25,4 +25,3 @@ UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/137.0.
 STATUS_TEXT = "100=运行中,4=运行中,3=已关机,5=排队中"
 ALLOW_MANUAL_TICK = "1"   # 立即保活 / KV诊断按钮；不想开放改为 "0"
 ALLOW_POWER = "1"         # 重启云电脑按钮；不想开放改为 "0"
-TA_ACCOUNT = "niudongjun"
