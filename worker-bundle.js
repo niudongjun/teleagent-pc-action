@@ -1,933 +1,6 @@
 var __defProp = Object.defineProperty;
 var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
 
-// node_modules/unenv/dist/runtime/_internal/utils.mjs
-// @__NO_SIDE_EFFECTS__
-function createNotImplementedError(name) {
-  return new Error(`[unenv] ${name} is not implemented yet!`);
-}
-__name(createNotImplementedError, "createNotImplementedError");
-// @__NO_SIDE_EFFECTS__
-function notImplemented(name) {
-  const fn = /* @__PURE__ */ __name(() => {
-    throw /* @__PURE__ */ createNotImplementedError(name);
-  }, "fn");
-  return Object.assign(fn, { __unenv__: true });
-}
-__name(notImplemented, "notImplemented");
-// @__NO_SIDE_EFFECTS__
-function notImplementedClass(name) {
-  return class {
-    __unenv__ = true;
-    constructor() {
-      throw new Error(`[unenv] ${name} is not implemented yet!`);
-    }
-  };
-}
-__name(notImplementedClass, "notImplementedClass");
-
-// node_modules/unenv/dist/runtime/node/internal/perf_hooks/performance.mjs
-var _timeOrigin = globalThis.performance?.timeOrigin ?? Date.now();
-var _performanceNow = globalThis.performance?.now ? globalThis.performance.now.bind(globalThis.performance) : () => Date.now() - _timeOrigin;
-var nodeTiming = {
-  name: "node",
-  entryType: "node",
-  startTime: 0,
-  duration: 0,
-  nodeStart: 0,
-  v8Start: 0,
-  bootstrapComplete: 0,
-  environment: 0,
-  loopStart: 0,
-  loopExit: 0,
-  idleTime: 0,
-  uvMetricsInfo: {
-    loopCount: 0,
-    events: 0,
-    eventsWaiting: 0
-  },
-  detail: void 0,
-  toJSON() {
-    return this;
-  }
-};
-var PerformanceEntry = class {
-  static {
-    __name(this, "PerformanceEntry");
-  }
-  __unenv__ = true;
-  detail;
-  entryType = "event";
-  name;
-  startTime;
-  constructor(name, options) {
-    this.name = name;
-    this.startTime = options?.startTime || _performanceNow();
-    this.detail = options?.detail;
-  }
-  get duration() {
-    return _performanceNow() - this.startTime;
-  }
-  toJSON() {
-    return {
-      name: this.name,
-      entryType: this.entryType,
-      startTime: this.startTime,
-      duration: this.duration,
-      detail: this.detail
-    };
-  }
-};
-var PerformanceMark = class PerformanceMark2 extends PerformanceEntry {
-  static {
-    __name(this, "PerformanceMark");
-  }
-  entryType = "mark";
-  constructor() {
-    super(...arguments);
-  }
-  get duration() {
-    return 0;
-  }
-};
-var PerformanceMeasure = class extends PerformanceEntry {
-  static {
-    __name(this, "PerformanceMeasure");
-  }
-  entryType = "measure";
-};
-var PerformanceResourceTiming = class extends PerformanceEntry {
-  static {
-    __name(this, "PerformanceResourceTiming");
-  }
-  entryType = "resource";
-  serverTiming = [];
-  connectEnd = 0;
-  connectStart = 0;
-  decodedBodySize = 0;
-  domainLookupEnd = 0;
-  domainLookupStart = 0;
-  encodedBodySize = 0;
-  fetchStart = 0;
-  initiatorType = "";
-  name = "";
-  nextHopProtocol = "";
-  redirectEnd = 0;
-  redirectStart = 0;
-  requestStart = 0;
-  responseEnd = 0;
-  responseStart = 0;
-  secureConnectionStart = 0;
-  startTime = 0;
-  transferSize = 0;
-  workerStart = 0;
-  responseStatus = 0;
-};
-var PerformanceObserverEntryList = class {
-  static {
-    __name(this, "PerformanceObserverEntryList");
-  }
-  __unenv__ = true;
-  getEntries() {
-    return [];
-  }
-  getEntriesByName(_name, _type) {
-    return [];
-  }
-  getEntriesByType(type) {
-    return [];
-  }
-};
-var Performance = class {
-  static {
-    __name(this, "Performance");
-  }
-  __unenv__ = true;
-  timeOrigin = _timeOrigin;
-  eventCounts = /* @__PURE__ */ new Map();
-  _entries = [];
-  _resourceTimingBufferSize = 0;
-  navigation = void 0;
-  timing = void 0;
-  timerify(_fn, _options) {
-    throw createNotImplementedError("Performance.timerify");
-  }
-  get nodeTiming() {
-    return nodeTiming;
-  }
-  eventLoopUtilization() {
-    return {};
-  }
-  markResourceTiming() {
-    return new PerformanceResourceTiming("");
-  }
-  onresourcetimingbufferfull = null;
-  now() {
-    if (this.timeOrigin === _timeOrigin) {
-      return _performanceNow();
-    }
-    return Date.now() - this.timeOrigin;
-  }
-  clearMarks(markName) {
-    this._entries = markName ? this._entries.filter((e) => e.name !== markName) : this._entries.filter((e) => e.entryType !== "mark");
-  }
-  clearMeasures(measureName) {
-    this._entries = measureName ? this._entries.filter((e) => e.name !== measureName) : this._entries.filter((e) => e.entryType !== "measure");
-  }
-  clearResourceTimings() {
-    this._entries = this._entries.filter((e) => e.entryType !== "resource" || e.entryType !== "navigation");
-  }
-  getEntries() {
-    return this._entries;
-  }
-  getEntriesByName(name, type) {
-    return this._entries.filter((e) => e.name === name && (!type || e.entryType === type));
-  }
-  getEntriesByType(type) {
-    return this._entries.filter((e) => e.entryType === type);
-  }
-  mark(name, options) {
-    const entry = new PerformanceMark(name, options);
-    this._entries.push(entry);
-    return entry;
-  }
-  measure(measureName, startOrMeasureOptions, endMark) {
-    let start;
-    let end;
-    if (typeof startOrMeasureOptions === "string") {
-      start = this.getEntriesByName(startOrMeasureOptions, "mark")[0]?.startTime;
-      end = this.getEntriesByName(endMark, "mark")[0]?.startTime;
-    } else {
-      start = Number.parseFloat(startOrMeasureOptions?.start) || this.now();
-      end = Number.parseFloat(startOrMeasureOptions?.end) || this.now();
-    }
-    const entry = new PerformanceMeasure(measureName, {
-      startTime: start,
-      detail: {
-        start,
-        end
-      }
-    });
-    this._entries.push(entry);
-    return entry;
-  }
-  setResourceTimingBufferSize(maxSize) {
-    this._resourceTimingBufferSize = maxSize;
-  }
-  addEventListener(type, listener, options) {
-    throw createNotImplementedError("Performance.addEventListener");
-  }
-  removeEventListener(type, listener, options) {
-    throw createNotImplementedError("Performance.removeEventListener");
-  }
-  dispatchEvent(event) {
-    throw createNotImplementedError("Performance.dispatchEvent");
-  }
-  toJSON() {
-    return this;
-  }
-};
-var PerformanceObserver = class {
-  static {
-    __name(this, "PerformanceObserver");
-  }
-  __unenv__ = true;
-  static supportedEntryTypes = [];
-  _callback = null;
-  constructor(callback) {
-    this._callback = callback;
-  }
-  takeRecords() {
-    return [];
-  }
-  disconnect() {
-    throw createNotImplementedError("PerformanceObserver.disconnect");
-  }
-  observe(options) {
-    throw createNotImplementedError("PerformanceObserver.observe");
-  }
-  bind(fn) {
-    return fn;
-  }
-  runInAsyncScope(fn, thisArg, ...args) {
-    return fn.call(thisArg, ...args);
-  }
-  asyncId() {
-    return 0;
-  }
-  triggerAsyncId() {
-    return 0;
-  }
-  emitDestroy() {
-    return this;
-  }
-};
-var performance = globalThis.performance && "addEventListener" in globalThis.performance ? globalThis.performance : new Performance();
-
-// node_modules/@cloudflare/unenv-preset/dist/runtime/polyfill/performance.mjs
-if (!("__unenv__" in performance)) {
-  const proto = Performance.prototype;
-  for (const key of Object.getOwnPropertyNames(proto)) {
-    if (key !== "constructor" && !(key in performance)) {
-      const desc = Object.getOwnPropertyDescriptor(proto, key);
-      if (desc) {
-        Object.defineProperty(performance, key, desc);
-      }
-    }
-  }
-}
-globalThis.performance = performance;
-globalThis.Performance = Performance;
-globalThis.PerformanceEntry = PerformanceEntry;
-globalThis.PerformanceMark = PerformanceMark;
-globalThis.PerformanceMeasure = PerformanceMeasure;
-globalThis.PerformanceObserver = PerformanceObserver;
-globalThis.PerformanceObserverEntryList = PerformanceObserverEntryList;
-globalThis.PerformanceResourceTiming = PerformanceResourceTiming;
-
-// node_modules/unenv/dist/runtime/node/console.mjs
-import { Writable } from "node:stream";
-
-// node_modules/unenv/dist/runtime/mock/noop.mjs
-var noop_default = Object.assign(() => {
-}, { __unenv__: true });
-
-// node_modules/unenv/dist/runtime/node/console.mjs
-var _console = globalThis.console;
-var _ignoreErrors = true;
-var _stderr = new Writable();
-var _stdout = new Writable();
-var log = _console?.log ?? noop_default;
-var info = _console?.info ?? log;
-var trace = _console?.trace ?? info;
-var debug = _console?.debug ?? log;
-var table = _console?.table ?? log;
-var error = _console?.error ?? log;
-var warn = _console?.warn ?? error;
-var createTask = _console?.createTask ?? /* @__PURE__ */ notImplemented("console.createTask");
-var clear = _console?.clear ?? noop_default;
-var count = _console?.count ?? noop_default;
-var countReset = _console?.countReset ?? noop_default;
-var dir = _console?.dir ?? noop_default;
-var dirxml = _console?.dirxml ?? noop_default;
-var group = _console?.group ?? noop_default;
-var groupEnd = _console?.groupEnd ?? noop_default;
-var groupCollapsed = _console?.groupCollapsed ?? noop_default;
-var profile = _console?.profile ?? noop_default;
-var profileEnd = _console?.profileEnd ?? noop_default;
-var time = _console?.time ?? noop_default;
-var timeEnd = _console?.timeEnd ?? noop_default;
-var timeLog = _console?.timeLog ?? noop_default;
-var timeStamp = _console?.timeStamp ?? noop_default;
-var Console = _console?.Console ?? /* @__PURE__ */ notImplementedClass("console.Console");
-var _times = /* @__PURE__ */ new Map();
-var _stdoutErrorHandler = noop_default;
-var _stderrErrorHandler = noop_default;
-
-// node_modules/@cloudflare/unenv-preset/dist/runtime/node/console.mjs
-var workerdConsole = globalThis["console"];
-var {
-  assert,
-  clear: clear2,
-  // @ts-expect-error undocumented public API
-  context,
-  count: count2,
-  countReset: countReset2,
-  // @ts-expect-error undocumented public API
-  createTask: createTask2,
-  debug: debug2,
-  dir: dir2,
-  dirxml: dirxml2,
-  error: error2,
-  group: group2,
-  groupCollapsed: groupCollapsed2,
-  groupEnd: groupEnd2,
-  info: info2,
-  log: log2,
-  profile: profile2,
-  profileEnd: profileEnd2,
-  table: table2,
-  time: time2,
-  timeEnd: timeEnd2,
-  timeLog: timeLog2,
-  timeStamp: timeStamp2,
-  trace: trace2,
-  warn: warn2
-} = workerdConsole;
-Object.assign(workerdConsole, {
-  Console,
-  _ignoreErrors,
-  _stderr,
-  _stderrErrorHandler,
-  _stdout,
-  _stdoutErrorHandler,
-  _times
-});
-var console_default = workerdConsole;
-
-// node_modules/wrangler/_virtual_unenv_global_polyfill-@cloudflare-unenv-preset-node-console
-globalThis.console = console_default;
-
-// node_modules/unenv/dist/runtime/node/internal/process/hrtime.mjs
-var hrtime = /* @__PURE__ */ Object.assign(/* @__PURE__ */ __name(function hrtime2(startTime) {
-  const now = Date.now();
-  const seconds = Math.trunc(now / 1e3);
-  const nanos = now % 1e3 * 1e6;
-  if (startTime) {
-    let diffSeconds = seconds - startTime[0];
-    let diffNanos = nanos - startTime[0];
-    if (diffNanos < 0) {
-      diffSeconds = diffSeconds - 1;
-      diffNanos = 1e9 + diffNanos;
-    }
-    return [diffSeconds, diffNanos];
-  }
-  return [seconds, nanos];
-}, "hrtime"), { bigint: /* @__PURE__ */ __name(function bigint() {
-  return BigInt(Date.now() * 1e6);
-}, "bigint") });
-
-// node_modules/unenv/dist/runtime/node/internal/process/process.mjs
-import { EventEmitter } from "node:events";
-
-// node_modules/unenv/dist/runtime/node/internal/tty/read-stream.mjs
-var ReadStream = class {
-  static {
-    __name(this, "ReadStream");
-  }
-  fd;
-  isRaw = false;
-  isTTY = false;
-  constructor(fd) {
-    this.fd = fd;
-  }
-  setRawMode(mode) {
-    this.isRaw = mode;
-    return this;
-  }
-};
-
-// node_modules/unenv/dist/runtime/node/internal/tty/write-stream.mjs
-var WriteStream = class {
-  static {
-    __name(this, "WriteStream");
-  }
-  fd;
-  columns = 80;
-  rows = 24;
-  isTTY = false;
-  constructor(fd) {
-    this.fd = fd;
-  }
-  clearLine(dir3, callback) {
-    callback && callback();
-    return false;
-  }
-  clearScreenDown(callback) {
-    callback && callback();
-    return false;
-  }
-  cursorTo(x, y, callback) {
-    callback && typeof callback === "function" && callback();
-    return false;
-  }
-  moveCursor(dx, dy, callback) {
-    callback && callback();
-    return false;
-  }
-  getColorDepth(env2) {
-    return 1;
-  }
-  hasColors(count3, env2) {
-    return false;
-  }
-  getWindowSize() {
-    return [this.columns, this.rows];
-  }
-  write(str, encoding, cb) {
-    if (str instanceof Uint8Array) {
-      str = new TextDecoder().decode(str);
-    }
-    try {
-      console.log(str);
-    } catch {
-    }
-    cb && typeof cb === "function" && cb();
-    return false;
-  }
-};
-
-// node_modules/unenv/dist/runtime/node/internal/process/node-version.mjs
-var NODE_VERSION = "22.14.0";
-
-// node_modules/unenv/dist/runtime/node/internal/process/process.mjs
-var Process = class _Process extends EventEmitter {
-  static {
-    __name(this, "Process");
-  }
-  env;
-  hrtime;
-  nextTick;
-  constructor(impl) {
-    super();
-    this.env = impl.env;
-    this.hrtime = impl.hrtime;
-    this.nextTick = impl.nextTick;
-    for (const prop of [...Object.getOwnPropertyNames(_Process.prototype), ...Object.getOwnPropertyNames(EventEmitter.prototype)]) {
-      const value = this[prop];
-      if (typeof value === "function") {
-        this[prop] = value.bind(this);
-      }
-    }
-  }
-  // --- event emitter ---
-  emitWarning(warning, type, code) {
-    console.warn(`${code ? `[${code}] ` : ""}${type ? `${type}: ` : ""}${warning}`);
-  }
-  emit(...args) {
-    return super.emit(...args);
-  }
-  listeners(eventName) {
-    return super.listeners(eventName);
-  }
-  // --- stdio (lazy initializers) ---
-  #stdin;
-  #stdout;
-  #stderr;
-  get stdin() {
-    return this.#stdin ??= new ReadStream(0);
-  }
-  get stdout() {
-    return this.#stdout ??= new WriteStream(1);
-  }
-  get stderr() {
-    return this.#stderr ??= new WriteStream(2);
-  }
-  // --- cwd ---
-  #cwd = "/";
-  chdir(cwd2) {
-    this.#cwd = cwd2;
-  }
-  cwd() {
-    return this.#cwd;
-  }
-  // --- dummy props and getters ---
-  arch = "";
-  platform = "";
-  argv = [];
-  argv0 = "";
-  execArgv = [];
-  execPath = "";
-  title = "";
-  pid = 200;
-  ppid = 100;
-  get version() {
-    return `v${NODE_VERSION}`;
-  }
-  get versions() {
-    return { node: NODE_VERSION };
-  }
-  get allowedNodeEnvironmentFlags() {
-    return /* @__PURE__ */ new Set();
-  }
-  get sourceMapsEnabled() {
-    return false;
-  }
-  get debugPort() {
-    return 0;
-  }
-  get throwDeprecation() {
-    return false;
-  }
-  get traceDeprecation() {
-    return false;
-  }
-  get features() {
-    return {};
-  }
-  get release() {
-    return {};
-  }
-  get connected() {
-    return false;
-  }
-  get config() {
-    return {};
-  }
-  get moduleLoadList() {
-    return [];
-  }
-  constrainedMemory() {
-    return 0;
-  }
-  availableMemory() {
-    return 0;
-  }
-  uptime() {
-    return 0;
-  }
-  resourceUsage() {
-    return {};
-  }
-  // --- noop methods ---
-  ref() {
-  }
-  unref() {
-  }
-  // --- unimplemented methods ---
-  umask() {
-    throw createNotImplementedError("process.umask");
-  }
-  getBuiltinModule() {
-    return void 0;
-  }
-  getActiveResourcesInfo() {
-    throw createNotImplementedError("process.getActiveResourcesInfo");
-  }
-  exit() {
-    throw createNotImplementedError("process.exit");
-  }
-  reallyExit() {
-    throw createNotImplementedError("process.reallyExit");
-  }
-  kill() {
-    throw createNotImplementedError("process.kill");
-  }
-  abort() {
-    throw createNotImplementedError("process.abort");
-  }
-  dlopen() {
-    throw createNotImplementedError("process.dlopen");
-  }
-  setSourceMapsEnabled() {
-    throw createNotImplementedError("process.setSourceMapsEnabled");
-  }
-  loadEnvFile() {
-    throw createNotImplementedError("process.loadEnvFile");
-  }
-  disconnect() {
-    throw createNotImplementedError("process.disconnect");
-  }
-  cpuUsage() {
-    throw createNotImplementedError("process.cpuUsage");
-  }
-  setUncaughtExceptionCaptureCallback() {
-    throw createNotImplementedError("process.setUncaughtExceptionCaptureCallback");
-  }
-  hasUncaughtExceptionCaptureCallback() {
-    throw createNotImplementedError("process.hasUncaughtExceptionCaptureCallback");
-  }
-  initgroups() {
-    throw createNotImplementedError("process.initgroups");
-  }
-  openStdin() {
-    throw createNotImplementedError("process.openStdin");
-  }
-  assert() {
-    throw createNotImplementedError("process.assert");
-  }
-  binding() {
-    throw createNotImplementedError("process.binding");
-  }
-  // --- attached interfaces ---
-  permission = { has: /* @__PURE__ */ notImplemented("process.permission.has") };
-  report = {
-    directory: "",
-    filename: "",
-    signal: "SIGUSR2",
-    compact: false,
-    reportOnFatalError: false,
-    reportOnSignal: false,
-    reportOnUncaughtException: false,
-    getReport: /* @__PURE__ */ notImplemented("process.report.getReport"),
-    writeReport: /* @__PURE__ */ notImplemented("process.report.writeReport")
-  };
-  finalization = {
-    register: /* @__PURE__ */ notImplemented("process.finalization.register"),
-    unregister: /* @__PURE__ */ notImplemented("process.finalization.unregister"),
-    registerBeforeExit: /* @__PURE__ */ notImplemented("process.finalization.registerBeforeExit")
-  };
-  memoryUsage = Object.assign(() => ({
-    arrayBuffers: 0,
-    rss: 0,
-    external: 0,
-    heapTotal: 0,
-    heapUsed: 0
-  }), { rss: /* @__PURE__ */ __name(() => 0, "rss") });
-  // --- undefined props ---
-  mainModule = void 0;
-  domain = void 0;
-  // optional
-  send = void 0;
-  exitCode = void 0;
-  channel = void 0;
-  getegid = void 0;
-  geteuid = void 0;
-  getgid = void 0;
-  getgroups = void 0;
-  getuid = void 0;
-  setegid = void 0;
-  seteuid = void 0;
-  setgid = void 0;
-  setgroups = void 0;
-  setuid = void 0;
-  // internals
-  _events = void 0;
-  _eventsCount = void 0;
-  _exiting = void 0;
-  _maxListeners = void 0;
-  _debugEnd = void 0;
-  _debugProcess = void 0;
-  _fatalException = void 0;
-  _getActiveHandles = void 0;
-  _getActiveRequests = void 0;
-  _kill = void 0;
-  _preload_modules = void 0;
-  _rawDebug = void 0;
-  _startProfilerIdleNotifier = void 0;
-  _stopProfilerIdleNotifier = void 0;
-  _tickCallback = void 0;
-  _disconnect = void 0;
-  _handleQueue = void 0;
-  _pendingMessage = void 0;
-  _channel = void 0;
-  _send = void 0;
-  _linkedBinding = void 0;
-};
-
-// node_modules/@cloudflare/unenv-preset/dist/runtime/node/process.mjs
-var globalProcess = globalThis["process"];
-var getBuiltinModule = globalProcess.getBuiltinModule;
-var workerdProcess = getBuiltinModule("node:process");
-var unenvProcess = new Process({
-  env: globalProcess.env,
-  hrtime,
-  // `nextTick` is available from workerd process v1
-  nextTick: workerdProcess.nextTick
-});
-var { exit, features, platform } = workerdProcess;
-var {
-  _channel,
-  _debugEnd,
-  _debugProcess,
-  _disconnect,
-  _events,
-  _eventsCount,
-  _exiting,
-  _fatalException,
-  _getActiveHandles,
-  _getActiveRequests,
-  _handleQueue,
-  _kill,
-  _linkedBinding,
-  _maxListeners,
-  _pendingMessage,
-  _preload_modules,
-  _rawDebug,
-  _send,
-  _startProfilerIdleNotifier,
-  _stopProfilerIdleNotifier,
-  _tickCallback,
-  abort,
-  addListener,
-  allowedNodeEnvironmentFlags,
-  arch,
-  argv,
-  argv0,
-  assert: assert2,
-  availableMemory,
-  binding,
-  channel,
-  chdir,
-  config,
-  connected,
-  constrainedMemory,
-  cpuUsage,
-  cwd,
-  debugPort,
-  disconnect,
-  dlopen,
-  domain,
-  emit,
-  emitWarning,
-  env,
-  eventNames,
-  execArgv,
-  execPath,
-  exitCode,
-  finalization,
-  getActiveResourcesInfo,
-  getegid,
-  geteuid,
-  getgid,
-  getgroups,
-  getMaxListeners,
-  getuid,
-  hasUncaughtExceptionCaptureCallback,
-  hrtime: hrtime3,
-  initgroups,
-  kill,
-  listenerCount,
-  listeners,
-  loadEnvFile,
-  mainModule,
-  memoryUsage,
-  moduleLoadList,
-  nextTick,
-  off,
-  on,
-  once,
-  openStdin,
-  permission,
-  pid,
-  ppid,
-  prependListener,
-  prependOnceListener,
-  rawListeners,
-  reallyExit,
-  ref,
-  release,
-  removeAllListeners,
-  removeListener,
-  report,
-  resourceUsage,
-  send,
-  setegid,
-  seteuid,
-  setgid,
-  setgroups,
-  setMaxListeners,
-  setSourceMapsEnabled,
-  setuid,
-  setUncaughtExceptionCaptureCallback,
-  sourceMapsEnabled,
-  stderr,
-  stdin,
-  stdout,
-  throwDeprecation,
-  title,
-  traceDeprecation,
-  umask,
-  unref,
-  uptime,
-  version,
-  versions
-} = unenvProcess;
-var _process = {
-  abort,
-  addListener,
-  allowedNodeEnvironmentFlags,
-  hasUncaughtExceptionCaptureCallback,
-  setUncaughtExceptionCaptureCallback,
-  loadEnvFile,
-  sourceMapsEnabled,
-  arch,
-  argv,
-  argv0,
-  chdir,
-  config,
-  connected,
-  constrainedMemory,
-  availableMemory,
-  cpuUsage,
-  cwd,
-  debugPort,
-  dlopen,
-  disconnect,
-  emit,
-  emitWarning,
-  env,
-  eventNames,
-  execArgv,
-  execPath,
-  exit,
-  finalization,
-  features,
-  getBuiltinModule,
-  getActiveResourcesInfo,
-  getMaxListeners,
-  hrtime: hrtime3,
-  kill,
-  listeners,
-  listenerCount,
-  memoryUsage,
-  nextTick,
-  on,
-  off,
-  once,
-  pid,
-  platform,
-  ppid,
-  prependListener,
-  prependOnceListener,
-  rawListeners,
-  release,
-  removeAllListeners,
-  removeListener,
-  report,
-  resourceUsage,
-  setMaxListeners,
-  setSourceMapsEnabled,
-  stderr,
-  stdin,
-  stdout,
-  title,
-  throwDeprecation,
-  traceDeprecation,
-  umask,
-  uptime,
-  version,
-  versions,
-  // @ts-expect-error old API
-  domain,
-  initgroups,
-  moduleLoadList,
-  reallyExit,
-  openStdin,
-  assert: assert2,
-  binding,
-  send,
-  exitCode,
-  channel,
-  getegid,
-  geteuid,
-  getgid,
-  getgroups,
-  getuid,
-  setegid,
-  seteuid,
-  setgid,
-  setgroups,
-  setuid,
-  permission,
-  mainModule,
-  _events,
-  _eventsCount,
-  _exiting,
-  _maxListeners,
-  _debugEnd,
-  _debugProcess,
-  _fatalException,
-  _getActiveHandles,
-  _getActiveRequests,
-  _kill,
-  _preload_modules,
-  _rawDebug,
-  _startProfilerIdleNotifier,
-  _stopProfilerIdleNotifier,
-  _tickCallback,
-  _disconnect,
-  _handleQueue,
-  _pendingMessage,
-  _channel,
-  _send,
-  _linkedBinding
-};
-var process_default = _process;
-
-// node_modules/wrangler/_virtual_unenv_global_polyfill-@cloudflare-unenv-preset-node-process
-globalThis.process = process_default;
-
 // src/aes-ecb.js
 var SBOX = new Uint8Array([
   99,
@@ -1215,8 +288,8 @@ function expandKey(key) {
 }
 __name(expandKey, "expandKey");
 function addRoundKey(s, w, round) {
-  const off2 = round * 16;
-  for (let i = 0; i < 16; i++) s[i] ^= w[off2 + i];
+  const off = round * 16;
+  for (let i = 0; i < 16; i++) s[i] ^= w[off + i];
 }
 __name(addRoundKey, "addRoundKey");
 function subBytes(s) {
@@ -1306,21 +379,23 @@ var Login = class {
   static {
     __name(this, "Login");
   }
-  constructor(env2, log3 = () => {
+  constructor(env, log = () => {
   }) {
-    this.env = env2;
-    this.API = (env2.LOGIN_API || "https://www.teleai.com.cn/teleai-api").replace(/\/+$/, "");
-    this.UA = env2.UA || "Mozilla/5.0";
-    this.log = log3;
+    this.env = env;
+    this.API = (env.LOGIN_API || "https://www.teleai.com.cn/teleai-api").replace(/\/+$/, "");
+    this.UA = env.UA || "Mozilla/5.0";
+    this.log = log;
     this.diag = [];
   }
+  // 诊断行同时写 Workers 控制台和内存数组；失败时由入口同步进 KV 事件日志
   diagLog(msg) {
     const line = String(msg).slice(0, 280);
     this.diag.push(line);
     if (this.diag.length > 40) this.diag.shift();
     try {
       console.log("[Login]", line);
-    } catch {}
+    } catch {
+    }
   }
   async req(url, { method = "POST", body, headers: headers2 = {}, redirect } = {}) {
     const h = { "User-Agent": this.UA, Origin: "https://www.teleai.com.cn", Referer: REFERER, ...headers2 };
@@ -1355,21 +430,21 @@ var Login = class {
   async decodePng(buf) {
     const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
     if (dv.getUint32(0) !== 2303741511) throw new Error("\u4E0D\u662F PNG");
-    let off2 = 8, width = 0, height = 0, bitDepth = 0, colorType = 0;
+    let off = 8, width = 0, height = 0, bitDepth = 0, colorType = 0;
     const idat = [];
-    while (off2 < buf.length) {
-      const len = dv.getUint32(off2);
-      const type = String.fromCharCode(...buf.subarray(off2 + 4, off2 + 8));
-      const data = buf.subarray(off2 + 8, off2 + 8 + len);
+    while (off < buf.length) {
+      const len = dv.getUint32(off);
+      const type = String.fromCharCode(...buf.subarray(off + 4, off + 8));
+      const data = buf.subarray(off + 8, off + 8 + len);
       if (type === "IHDR") {
-        width = dv.getUint32(off2 + 8);
-        height = dv.getUint32(off2 + 12);
-        bitDepth = buf[off2 + 16];
-        colorType = buf[off2 + 17];
-        if (buf[off2 + 20] !== 0) throw new Error("\u4E0D\u652F\u6301\u9694\u884C PNG");
+        width = dv.getUint32(off + 8);
+        height = dv.getUint32(off + 12);
+        bitDepth = buf[off + 16];
+        colorType = buf[off + 17];
+        if (buf[off + 20] !== 0) throw new Error("\u4E0D\u652F\u6301\u9694\u884C PNG");
       } else if (type === "IDAT") idat.push(data);
       else if (type === "IEND") break;
-      off2 += 12 + len;
+      off += 12 + len;
     }
     if (bitDepth !== 8 || colorType !== 2 && colorType !== 6) throw new Error("\u4E0D\u652F\u6301\u7684 PNG \u683C\u5F0F");
     const ch = colorType === 6 ? 4 : 3;
@@ -1545,7 +620,8 @@ var Login = class {
     let cbHtml = "";
     try {
       cbHtml = await cbRes.text();
-    } catch {}
+    } catch {
+    }
     const bodyTok = this.tokenFromText(cbHtml);
     if (bodyTok) {
       this.log("\u5DF2\u6362\u53D6 operationToken\uFF08\u56DE\u8DF3\u54CD\u5E94\u4F53\uFF09");
@@ -1629,11 +705,11 @@ var Login = class {
         throw new Error(`\u8DF3\u8F6C\u5730\u5740\u975E\u6CD5: ${String(current).slice(0, 120)}`);
       }
       const cookieHeader = Object.entries(jar).map(([k, v]) => `${k}=${v}`).join("; ");
-      const headers = { "User-Agent": this.UA };
-      if (cookieHeader) headers.Cookie = cookieHeader;
+      const headers2 = { "User-Agent": this.UA };
+      if (cookieHeader) headers2.Cookie = cookieHeader;
       const res = await fetch(current, {
         method: "GET",
-        headers,
+        headers: headers2,
         redirect: "manual",
         signal: AbortSignal.timeout(2e4)
       });
@@ -1655,7 +731,8 @@ var Login = class {
       let html = "";
       try {
         html = await res.text();
-      } catch {}
+      } catch {
+      }
       const bodyTok = this.tokenFromText(html);
       if (bodyTok) {
         this.log(`\u5DF2\u6362\u53D6 operationToken\uFF08hop${hop + 1} \u54CD\u5E94\u4F53\uFF09`);
@@ -1701,22 +778,49 @@ var login_default = Login;
 // src/keepalive.js
 var STATUS_RUNNING = /* @__PURE__ */ new Set([100, 4]);
 var STATUS_TEXT = { 100: "\u8FD0\u884C\u4E2D", 4: "\u8FD0\u884C\u4E2D", 3: "\u5DF2\u5173\u673A", 5: "\u6392\u961F\u4E2D" };
-function headers(jwt, env2) {
+var UA_POOL = [
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36",
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36",
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36",
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Edg/137.0.0.0 Safari/537.36",
+  "Mozilla/5.0 (Windows NT 11.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36"
+];
+var LANG_POOL = ["zh-CN,zh;q=0.9", "zh-CN,zh;q=0.9,en;q=0.8", "zh-CN", "zh;q=0.9,en-US;q=0.8"];
+var REFERERS = [
+  "https://agent.teleai.com.cn/teleagent",
+  "https://agent.teleai.com.cn/teleagent/",
+  "https://agent.teleai.com.cn/teleagent/index"
+];
+var pick = /* @__PURE__ */ __name((arr) => arr[Math.floor(Math.random() * arr.length)], "pick");
+function headers(jwt, env) {
+  const ua = env.UA && Math.random() < 0.25 ? env.UA : pick(UA_POOL);
+  const major = (ua.match(/Chrome\/(\d+)/) || ua.match(/Edg\/(\d+)/) || [])[1] || "137";
+  const brands = ua.includes("Edg/") ? `"Microsoft Edge";v="${major}", "Chromium";v="${major}", "Not?A_Brand";v="99"` : `"Chromium";v="${major}", "Google Chrome";v="${major}", "Not?A_Brand";v="99"`;
   return {
-    "User-Agent": env2.UA || "Mozilla/5.0",
+    "User-Agent": ua,
+    Accept: "application/json, text/plain, */*",
+    "Accept-Language": pick(LANG_POOL),
+    "Cache-Control": "no-cache",
     "Content-Type": "application/json",
     Cookie: `operationToken=${jwt}`,
-    "x-client-platform": "web",
-    Referer: "https://agent.teleai.com.cn/teleagent"
+    Origin: "https://agent.teleai.com.cn",
+    Referer: pick(REFERERS),
+    "Sec-Fetch-Dest": "empty",
+    "Sec-Fetch-Mode": "cors",
+    "Sec-Fetch-Site": "same-origin",
+    "sec-ch-ua": brands,
+    "sec-ch-ua-mobile": "?0",
+    "sec-ch-ua-platform": '"Windows"',
+    "x-client-platform": "web"
   };
 }
 __name(headers, "headers");
-async function api(env2, jwt, method, path, body) {
-  const base = String(env2.MGR_BASE || "https://agent.teleai.com.cn/teleagent-manager/v1").replace(/\/+$/, "");
+async function api(env, jwt, method, path, body) {
+  const base = String(env.MGR_BASE || "https://agent.teleai.com.cn/teleagent-manager/v1").replace(/\/+$/, "");
   const data = body ? JSON.stringify(body) : null;
   const res = await fetch(base + path, {
     method,
-    headers: Object.assign(headers(jwt, env2), data ? { "Content-Length": String(new TextEncoder().encode(data).length) } : {}),
+    headers: Object.assign(headers(jwt, env), data ? { "Content-Length": String(new TextEncoder().encode(data).length) } : {}),
     body: data || void 0,
     signal: AbortSignal.timeout(2e4)
   });
@@ -1732,8 +836,8 @@ async function api(env2, jwt, method, path, body) {
   return j;
 }
 __name(api, "api");
-async function resolveInstance(env2, jwt, preferredId) {
-  const j = await api(env2, jwt, "GET", "/instance/list");
+async function resolveInstance(env, jwt, preferredId) {
+  const j = await api(env, jwt, "GET", "/instance/list");
   const list = j.data || [];
   if (!list.length) throw new Error("\u8D26\u53F7\u540D\u4E0B\u6CA1\u6709\u5B9E\u4F8B");
   let ins = preferredId ? list.find((x) => x.id === preferredId) : list[0];
@@ -1741,15 +845,15 @@ async function resolveInstance(env2, jwt, preferredId) {
   return ins;
 }
 __name(resolveInstance, "resolveInstance");
-async function startInstance(env2, jwt, id) {
-  return api(env2, jwt, "POST", "/instance/start", { id });
+async function startInstance(env, jwt, id) {
+  return api(env, jwt, "POST", "/instance/start", { id });
 }
 __name(startInstance, "startInstance");
-async function sendHeartbeat(env2, jwt, id) {
+async function sendHeartbeat(env, jwt, id) {
   const results = {};
   for (const ep of ["refresh", "heartbeat"]) {
     try {
-      await api(env2, jwt, "POST", `/instance/${ep}`, { id });
+      await api(env, jwt, "POST", `/instance/${ep}`, { id });
       results[ep] = "ok";
     } catch (e) {
       results[ep] = String(e.message).slice(0, 60);
@@ -1758,28 +862,28 @@ async function sendHeartbeat(env2, jwt, id) {
   return results;
 }
 __name(sendHeartbeat, "sendHeartbeat");
-async function connectTicket(env2, jwt, id) {
-  const c = await api(env2, jwt, "POST", "/instance/connect", { id });
+async function connectTicket(env, jwt, id) {
+  const c = await api(env, jwt, "POST", "/instance/connect", { id });
   if (!c.data || !c.data.connectURL) throw new Error("connect \u672A\u8FD4\u56DE connectURL");
   return c.data.connectURL;
 }
 __name(connectTicket, "connectTicket");
-async function platformAction(env2, jwt, id, action) {
+async function platformAction(env, jwt, id, action) {
   const allow = ["restart", "cancel", "rebuild"];
   if (!allow.includes(action)) throw new Error("\u4E0D\u652F\u6301\u7684\u52A8\u4F5C: " + action);
-  return api(env2, jwt, "POST", `/instance/${action}`, { id });
+  return api(env, jwt, "POST", `/instance/${action}`, { id });
 }
 __name(platformAction, "platformAction");
-async function serviceStatus(env2, jwt) {
-  const r = await api(env2, jwt, "GET", "/service/status");
+async function serviceStatus(env, jwt) {
+  const r = await api(env, jwt, "GET", "/service/status");
   return r && r.data || r || null;
 }
 __name(serviceStatus, "serviceStatus");
-async function runRound(env2, jwt, snap) {
+async function runRound(env, jwt, snap) {
   const patch = {};
   let ins;
   try {
-    ins = await resolveInstance(env2, jwt, snap.instance_id);
+    ins = await resolveInstance(env, jwt, snap.instance_id);
   } catch (e) {
     if (e.message === "AUTH_EXPIRED") return { patch: { state: "auth_error", last_error: "\u4F1A\u8BDD\u5931\u6548" }, needRelogin: true };
     throw e;
@@ -1796,7 +900,7 @@ async function runRound(env2, jwt, snap) {
   if (!STATUS_RUNNING.has(status)) {
     patch.state = "healing";
     try {
-      await startInstance(env2, jwt, ins.id);
+      await startInstance(env, jwt, ins.id);
       patch.healed = (snap.healed || 0) + 1;
       patch.last_error = `\u5B9E\u4F8B${STATUS_TEXT[status] || status}\uFF0C\u5DF2\u4E0B\u53D1\u5F00\u673A\u6307\u4EE4\uFF0C\u5F85\u4E0B\u8F6E\u590D\u9A8C`;
     } catch (e) {
@@ -1807,7 +911,7 @@ async function runRound(env2, jwt, snap) {
   }
   let hb = {};
   try {
-    hb = await sendHeartbeat(env2, jwt, ins.id);
+    hb = await sendHeartbeat(env, jwt, ins.id);
   } catch {
   }
   patch.heartbeats = (snap.heartbeats || 0) + Object.values(hb).filter((v) => v === "ok").length;
@@ -1815,7 +919,7 @@ async function runRound(env2, jwt, snap) {
   let lastErr = "";
   for (let i = 0; i < 2; i++) {
     try {
-      url = await connectTicket(env2, jwt, ins.id);
+      url = await connectTicket(env, jwt, ins.id);
       break;
     } catch (e) {
       if (e.message === "AUTH_EXPIRED") return { patch, needRelogin: true };
@@ -1842,18 +946,18 @@ var KEY_SNAP = "state:snapshot";
 var KEY_JWT = "state:jwt";
 var KEY_EVENTS = "state:events";
 var MAX_EVENTS = 100;
-async function readSnapshot(env2) {
+async function readSnapshot(env) {
   try {
-    const raw = await env2.STATE.get(KEY_SNAP, "text");
+    const raw = await env.STATE.get(KEY_SNAP, "text");
     return raw ? JSON.parse(raw) : defaultSnapshot();
   } catch {
     return defaultSnapshot();
   }
 }
 __name(readSnapshot, "readSnapshot");
-async function writeSnapshot(env2, snap) {
+async function writeSnapshot(env, snap) {
   snap.updated_at = (/* @__PURE__ */ new Date()).toISOString();
-  await env2.STATE.put(KEY_SNAP, JSON.stringify(snap));
+  await env.STATE.put(KEY_SNAP, JSON.stringify(snap));
 }
 __name(writeSnapshot, "writeSnapshot");
 function defaultSnapshot() {
@@ -1871,24 +975,28 @@ function defaultSnapshot() {
     last_run_at: null,
     jwt_source: null,
     jwt_expires_at: null,
+    next_due_at: null,
+    // 下次应执行保活的时间戳(ms)，由随机间隔调度写入
+    last_interval_sec: null,
+    // 上一轮随机得到的间隔秒数
     updated_at: null
   };
 }
 __name(defaultSnapshot, "defaultSnapshot");
-async function readJwt(env2) {
-  const dynamic = await env2.STATE.get(KEY_JWT, "text").catch(() => null);
+async function readJwt(env) {
+  const dynamic = await env.STATE.get(KEY_JWT, "text").catch(() => null);
   if (dynamic && dynamic.trim()) return { jwt: dynamic.trim(), source: "kv-auto" };
-  const secret = typeof env2.TA_JWT === "string" ? env2.TA_JWT.trim() : "";
+  const secret = typeof env.TA_JWT === "string" ? env.TA_JWT.trim() : "";
   if (secret) return { jwt: secret, source: "secret" };
   return { jwt: "", source: "none" };
 }
 __name(readJwt, "readJwt");
-async function writeJwt(env2, jwt) {
-  await env2.STATE.put(KEY_JWT, jwt.trim());
+async function writeJwt(env, jwt) {
+  await env.STATE.put(KEY_JWT, jwt.trim());
 }
 __name(writeJwt, "writeJwt");
-async function clearJwt(env2) {
-  await env2.STATE.delete(KEY_JWT);
+async function clearJwt(env) {
+  await env.STATE.delete(KEY_JWT);
 }
 __name(clearJwt, "clearJwt");
 function jwtExpiry(jwt) {
@@ -1902,9 +1010,9 @@ function jwtExpiry(jwt) {
   }
 }
 __name(jwtExpiry, "jwtExpiry");
-async function appendEvent(env2, level, tag, message) {
+async function appendEvent(env, level, tag, message) {
   try {
-    const raw = await env2.STATE.get(KEY_EVENTS, "text");
+    const raw = await env.STATE.get(KEY_EVENTS, "text");
     const list = raw ? JSON.parse(raw) : [];
     list.unshift({
       ts: (/* @__PURE__ */ new Date()).toISOString(),
@@ -1913,17 +1021,17 @@ async function appendEvent(env2, level, tag, message) {
       message: String(message).slice(0, 300)
     });
     if (list.length > MAX_EVENTS) list.length = MAX_EVENTS;
-    await env2.STATE.put(KEY_EVENTS, JSON.stringify(list));
+    await env.STATE.put(KEY_EVENTS, JSON.stringify(list));
   } catch (e) {
     console.error("[store] appendEvent failed", e);
   }
 }
 __name(appendEvent, "appendEvent");
-async function probeStore(env2) {
-  const probe = { bound: !!env2.STATE, snapshot_key: KEY_SNAP, events_key: KEY_EVENTS };
-  if (!env2.STATE) return probe;
+async function probeStore(env) {
+  const probe = { bound: !!env.STATE, snapshot_key: KEY_SNAP, events_key: KEY_EVENTS };
+  if (!env.STATE) return probe;
   try {
-    const raw = await env2.STATE.get(KEY_EVENTS, "text");
+    const raw = await env.STATE.get(KEY_EVENTS, "text");
     probe.events_raw_len = raw ? raw.length : 0;
     const arr = raw ? JSON.parse(raw) : [];
     probe.events_count = Array.isArray(arr) ? arr.length : null;
@@ -1932,7 +1040,7 @@ async function probeStore(env2) {
     probe.events_error = String(e.message);
   }
   try {
-    const raw = await env2.STATE.get(KEY_SNAP, "text");
+    const raw = await env.STATE.get(KEY_SNAP, "text");
     probe.snapshot_raw_len = raw ? raw.length : 0;
   } catch (e) {
     probe.snapshot_error = String(e.message);
@@ -1940,9 +1048,9 @@ async function probeStore(env2) {
   return probe;
 }
 __name(probeStore, "probeStore");
-async function readEvents(env2) {
+async function readEvents(env) {
   try {
-    const raw = await env2.STATE.get(KEY_EVENTS, "text");
+    const raw = await env.STATE.get(KEY_EVENTS, "text");
     return raw ? JSON.parse(raw) : [];
   } catch {
     return [];
@@ -1951,46 +1059,46 @@ async function readEvents(env2) {
 __name(readEvents, "readEvents");
 
 // src/index.js
-var logLine = /* @__PURE__ */ __name((env2, tag, msg) => {
+var logLine = /* @__PURE__ */ __name((env, tag, msg) => {
   console.log(`[${tag}]`, msg);
-  return appendEvent(env2, "info", tag, msg);
+  return appendEvent(env, "info", tag, msg);
 }, "logLine");
-async function obtainJwt(env2, snap, forceRelogin = false) {
-  let { jwt, source } = await readJwt(env2);
+async function obtainJwt(env, snap, forceRelogin = false) {
+  let { jwt, source } = await readJwt(env);
   const exp = jwt ? jwtExpiry(jwt) : null;
   const nearExpiry = exp && exp - Date.now() < 6 * 3600 * 1e3;
   if (jwt && !forceRelogin && !nearExpiry) {
     return { jwt, source, exp, needsSave: false };
   }
-  const account = env2.TA_ACCOUNT || "";
-  const password = env2.TA_PASSWORD || "";
+  const account = env.TA_ACCOUNT || "";
+  const password = env.TA_PASSWORD || "";
   if (!account || !password) {
     return { jwt: jwt || "", source, exp, needsSave: false, error: nearExpiry ? "JWT \u4E34\u671F\u4F46\u672A\u914D\u7F6E\u8D26\u53F7\u5BC6\u7801\uFF0C\u65E0\u6CD5\u81EA\u52A8\u7EED\u671F" : "\u65E0\u6709\u6548 JWT \u4E14\u672A\u914D\u7F6E\u8D26\u53F7\u5BC6\u7801" };
   }
-  const login = new login_default(env2, (m) => console.log("[Login]", m));
+  const login = new login_default(env, (m) => console.log("[Login]", m));
   try {
     const r = await login.loginByPassword(account, password);
     const newJwt = r.operationToken;
-    await writeJwt(env2, newJwt);
+    await writeJwt(env, newJwt);
     const newExp = jwtExpiry(newJwt);
-    await logLine(env2, "Auth", `\u81EA\u52A8\u767B\u5F55\u6210\u529F\uFF0CJWT \u5DF2\u66F4\u65B0\uFF08\u6765\u6E90 ${source || "\u65E0"} \u2192 auto\uFF0C\u5230\u671F ${newExp ? new Date(newExp).toISOString() : "\u672A\u77E5"}\uFF09`);
+    await logLine(env, "Auth", `\u81EA\u52A8\u767B\u5F55\u6210\u529F\uFF0CJWT \u5DF2\u66F4\u65B0\uFF08\u6765\u6E90 ${source || "\u65E0"} \u2192 auto\uFF0C\u5230\u671F ${newExp ? new Date(newExp).toISOString() : "\u672A\u77E5"}\uFF09`);
     return { jwt: newJwt, source: "auto", exp: newExp, needsSave: true, relogined: true };
   } catch (e) {
-    for (const line of (login.diag || []).slice(-20)) await appendEvent(env2, "warn", "LoginDiag", line);
-    await logLine(env2, "Auth", `\u81EA\u52A8\u767B\u5F55\u5931\u8D25: ${String(e.message).slice(0, 160)}`);
+    for (const line of (login.diag || []).slice(-20)) await appendEvent(env, "warn", "LoginDiag", line);
+    await logLine(env, "Auth", `\u81EA\u52A8\u767B\u5F55\u5931\u8D25: ${String(e.message).slice(0, 160)}`);
     return { jwt: jwt || "", source, exp, needsSave: false, error: "\u81EA\u52A8\u767B\u5F55\u5931\u8D25: " + e.message };
   }
 }
 __name(obtainJwt, "obtainJwt");
-async function keepaliveTick(env2) {
-  const snap = await readSnapshot(env2);
+async function keepaliveTick(env) {
+  const snap = await readSnapshot(env);
   if (snap.enabled === false) {
     snap.state = "off";
     snap.last_run_at = (/* @__PURE__ */ new Date()).toISOString();
-    await writeSnapshot(env2, snap);
+    await writeSnapshot(env, snap);
     return { skipped: true, reason: "disabled" };
   }
-  let cred = await obtainJwt(env2, snap, false);
+  let cred = await obtainJwt(env, snap, false);
   if (!cred.jwt) {
     Object.assign(snap, {
       state: "no_cred",
@@ -1998,55 +1106,84 @@ async function keepaliveTick(env2) {
       jwt_source: "none",
       last_run_at: (/* @__PURE__ */ new Date()).toISOString()
     });
-    await writeSnapshot(env2, snap);
-    await appendEvent(env2, "warn", "KeepAlive", cred.error || "\u65E0\u51ED\u8BC1");
+    await writeSnapshot(env, snap);
+    await appendEvent(env, "warn", "KeepAlive", cred.error || "\u65E0\u51ED\u8BC1");
     return { ok: false, error: cred.error };
   }
   snap.jwt_source = cred.source;
   snap.jwt_expires_at = cred.exp ? new Date(cred.exp).toISOString() : null;
   let result;
   try {
-    result = await runRound(env2, cred.jwt, snap);
+    result = await runRound(env, cred.jwt, snap);
   } catch (e) {
     Object.assign(snap, { state: "error", last_error: String(e.message).slice(0, 200), last_run_at: (/* @__PURE__ */ new Date()).toISOString() });
-    await writeSnapshot(env2, snap);
-    await appendEvent(env2, "warn", "KeepAlive", `\u672C\u8F6E\u5931\u8D25: ${e.message}`);
+    await writeSnapshot(env, snap);
+    await appendEvent(env, "warn", "KeepAlive", `\u672C\u8F6E\u5931\u8D25: ${e.message}`);
     return { ok: false, error: e.message };
   }
   Object.assign(snap, result.patch);
   snap.last_run_at = (/* @__PURE__ */ new Date()).toISOString();
-  await writeSnapshot(env2, snap);
+  await writeSnapshot(env, snap);
   if (result.needRelogin) {
-    if (cred.source === "kv-auto") await clearJwt(env2);
-    await logLine(env2, "KeepAlive", "\u68C0\u6D4B\u5230\u4F1A\u8BDD\u5931\u6548\uFF0C\u5DF2\u6E05\u9664\u5F53\u524D JWT\uFF0C\u4E0B\u8F6E\u5C06\u81EA\u52A8\u91CD\u767B");
+    if (cred.source === "kv-auto") await clearJwt(env);
+    await logLine(env, "KeepAlive", "\u68C0\u6D4B\u5230\u4F1A\u8BDD\u5931\u6548\uFF0C\u5DF2\u6E05\u9664\u5F53\u524D JWT\uFF0C\u4E0B\u8F6E\u5C06\u81EA\u52A8\u91CD\u767B");
   }
   if (result.patch.state === "healing") {
-    await logLine(env2, "KeepAlive", result.patch.last_error || "\u5173\u673A/\u6392\u961F\uFF0C\u5DF2\u4E0B\u53D1\u5F00\u673A\u6307\u4EE4");
+    await logLine(env, "KeepAlive", result.patch.last_error || "\u5173\u673A/\u6392\u961F\uFF0C\u5DF2\u4E0B\u53D1\u5F00\u673A\u6307\u4EE4");
   } else if (result.patch.state === "online" && (snap.cycles === 1 || snap.cycles % 6 === 0)) {
-    await logLine(env2, "KeepAlive", `\u4FDD\u6D3B\u6B63\u5E38\uFF08\u7B2C ${snap.cycles} \u8F6E\uFF0C\u5B9E\u4F8B${STATUS_TEXT[snap.instance_status] || snap.instance_status}\uFF09`);
+    await logLine(env, "KeepAlive", `\u4FDD\u6D3B\u6B63\u5E38\uFF08\u7B2C ${snap.cycles} \u8F6E\uFF0C\u5B9E\u4F8B${STATUS_TEXT[snap.instance_status] || snap.instance_status}\uFF09`);
   }
   return { ok: result.patch.state === "online", state: result.patch.state, cycles: snap.cycles, healed: snap.healed };
 }
 __name(keepaliveTick, "keepaliveTick");
+function clampInt(v, fallback, min, max) {
+  const n = parseInt(v, 10);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, n));
+}
+__name(clampInt, "clampInt");
+async function scheduleNext(env, snap) {
+  const minSec = clampInt(env.KEEPALIVE_MIN_SEC, 60, 10, 3600);
+  const maxSec = clampInt(env.KEEPALIVE_MAX_SEC, 240, minSec, 3600);
+  const span = Math.max(0, maxSec - minSec);
+  const sec = minSec + Math.floor(Math.random() * (span + 1));
+  snap.last_interval_sec = sec;
+  snap.next_due_at = Date.now() + sec * 1e3;
+  await writeSnapshot(env, snap);
+  return sec;
+}
+__name(scheduleNext, "scheduleNext");
+async function scheduledTick(env) {
+  const snap = await readSnapshot(env);
+  if (snap.enabled === false) return keepaliveTick(env);
+  const now = Date.now();
+  if (snap.next_due_at && now < snap.next_due_at) {
+    return { skipped: true, reason: "not_due", wait_sec: Math.ceil((snap.next_due_at - now) / 1e3) };
+  }
+  const result = await keepaliveTick(env);
+  await scheduleNext(env, await readSnapshot(env));
+  return result;
+}
+__name(scheduledTick, "scheduledTick");
 var index_default = {
-  async scheduled(controller, env2, ctx) {
+  async scheduled(controller, env, ctx) {
     ctx.waitUntil(
-      keepaliveTick(env2).catch((e) => console.error("[Cron] \u672A\u6355\u83B7\u5F02\u5E38", e))
+      scheduledTick(env).catch((e) => console.error("[Cron] \u672A\u6355\u83B7\u5F02\u5E38", e))
     );
   },
-  async fetch(request, env2, ctx) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const path = url.pathname;
-    const authOk = checkPanelAuth(request, env2);
-    const needAuth = !!env2.PANEL_PASSWORD;
+    const authOk = checkPanelAuth(request, env);
+    const needAuth = !!env.PANEL_PASSWORD;
     if (path === "/" || path === "/index.html") {
-      if (needAuth && !authOk) return unauthorized(env2);
-      return htmlResponse(renderPanel(env2));
+      if (needAuth && !authOk) return unauthorized(env);
+      return htmlResponse(renderPanel(env));
     }
     if (path === "/api/status") {
       if (needAuth && !authOk) return json({ error: "unauthorized" }, 401);
-      const snap = await readSnapshot(env2);
-      const events = await readEvents(env2);
+      const snap = await readSnapshot(env);
+      const events = await readEvents(env);
       return json({
         ok: true,
         service: "teleagent-keepalive (workers)",
@@ -2064,11 +1201,14 @@ var index_default = {
           last_run_at: snap.last_run_at,
           jwt_source: snap.jwt_source,
           jwt_expires_at: snap.jwt_expires_at,
-          last_error: snap.last_error
+          last_error: snap.last_error,
+          next_due_at: snap.next_due_at,
+          last_interval_sec: snap.last_interval_sec,
+          interval_range: [clampInt(env.KEEPALIVE_MIN_SEC, 60, 10, 3600), clampInt(env.KEEPALIVE_MAX_SEC, 240, 10, 3600)]
         },
         events: events.slice(0, 40),
         events_count: events.length,
-        debug: await probeStore(env2)
+        debug: await probeStore(env)
       });
     }
     if (path === "/api/health") {
@@ -2077,12 +1217,12 @@ var index_default = {
     if (path === "/api/debug") {
       if (needAuth && !authOk) return json({ error: "unauthorized" }, 401);
       try {
-        const probe = await probeStore(env2);
-        if (url.searchParams.get("write") === "1" && env2.STATE) {
+        const probe = await probeStore(env);
+        if (url.searchParams.get("write") === "1" && env.STATE) {
           const key = "debug:probe";
           const ts = (/* @__PURE__ */ new Date()).toISOString();
-          await env2.STATE.put(key, ts);
-          const back = await env2.STATE.get(key, "text");
+          await env.STATE.put(key, ts);
+          const back = await env.STATE.get(key, "text");
           probe.write_test = { ok: back === ts, wrote: ts, read_back: back };
         }
         return json({ ok: true, ...probe });
@@ -2092,19 +1232,22 @@ var index_default = {
     }
     if (path === "/api/tick" && request.method === "POST") {
       if (needAuth && !authOk) return json({ error: "unauthorized" }, 401);
-      if (!env2.ALLOW_MANUAL_TICK) return json({ error: "\u624B\u52A8\u89E6\u53D1\u672A\u5F00\u542F\uFF08\u8BBE ALLOW_MANUAL_TICK=1\uFF09" }, 403);
-      ctx.waitUntil(keepaliveTick(env2).catch((e) => console.error("[tick]", e)));
+      if (!env.ALLOW_MANUAL_TICK) return json({ error: "\u624B\u52A8\u89E6\u53D1\u672A\u5F00\u542F\uFF08\u8BBE ALLOW_MANUAL_TICK=1\uFF09" }, 403);
+      ctx.waitUntil((async () => {
+        await keepaliveTick(env);
+        await scheduleNext(env, await readSnapshot(env));
+      })().catch((e) => console.error("[tick]", e)));
       return json({ ok: true, queued: true, note: "\u5DF2\u540E\u53F0\u89E6\u53D1\uFF0C\u8BF7\u7A0D\u540E\u67E5\u770B\u72B6\u6001\u4E0E\u65E5\u5FD7" });
     }
     if (path === "/api/open" && request.method === "POST") {
       if (needAuth && !authOk) return json({ error: "unauthorized" }, 401);
-      if (!env2.ALLOW_MANUAL_TICK) return json({ error: "\u672A\u5F00\u542F\uFF08\u8BBE ALLOW_MANUAL_TICK=1\uFF09" }, 403);
+      if (!env.ALLOW_MANUAL_TICK) return json({ error: "\u672A\u5F00\u542F\uFF08\u8BBE ALLOW_MANUAL_TICK=1\uFF09" }, 403);
       try {
-        const cred = await obtainJwt(env2, await readSnapshot(env2), false);
+        const cred = await obtainJwt(env, await readSnapshot(env), false);
         if (!cred.jwt) throw new Error(cred.error || "\u65E0\u51ED\u8BC1");
-        const snap = await readSnapshot(env2);
-        const ins = await resolveInstance(env2, cred.jwt, snap.instance_id);
-        const hb = await serviceStatus(env2, cred.jwt).catch(() => null);
+        const snap = await readSnapshot(env);
+        const ins = await resolveInstance(env, cred.jwt, snap.instance_id);
+        const hb = await serviceStatus(env, cred.jwt).catch(() => null);
         return json({ ok: true, instance: ins, service_status: hb });
       } catch (e) {
         return json({ ok: false, error: e.message }, 500);
@@ -2112,7 +1255,7 @@ var index_default = {
     }
     if (path === "/api/power" && request.method === "POST") {
       if (needAuth && !authOk) return json({ error: "unauthorized" }, 401);
-      if (env2.ALLOW_POWER !== "1") return json({ error: "\u7535\u6E90\u64CD\u4F5C\u672A\u5F00\u542F\uFF08\u8BBE ALLOW_POWER=1\uFF09" }, 403);
+      if (env.ALLOW_POWER !== "1") return json({ error: "\u7535\u6E90\u64CD\u4F5C\u672A\u5F00\u542F\uFF08\u8BBE ALLOW_POWER=1\uFF09" }, 403);
       let body = {};
       try {
         body = await request.json();
@@ -2122,12 +1265,12 @@ var index_default = {
       if (!["restart", "cancel", "rebuild"].includes(action)) return json({ error: "action \u5FC5\u987B\u662F restart/cancel/rebuild" }, 400);
       if (action === "rebuild" && body.confirm !== "RESET") return json({ error: "\u91CD\u7F6E\u9700 confirm=RESET" }, 400);
       try {
-        const cred = await obtainJwt(env2, await readSnapshot(env2), false);
+        const cred = await obtainJwt(env, await readSnapshot(env), false);
         if (!cred.jwt) throw new Error(cred.error || "\u65E0\u51ED\u8BC1");
-        const snap = await readSnapshot(env2);
-        const ins = await resolveInstance(env2, cred.jwt, snap.instance_id);
-        const r = await platformAction(env2, cred.jwt, ins.id, action);
-        await logLine(env2, "Power", `\u5DF2\u4E0B\u53D1 ${action}\uFF08\u5B9E\u4F8B ${ins.id}\uFF09`);
+        const snap = await readSnapshot(env);
+        const ins = await resolveInstance(env, cred.jwt, snap.instance_id);
+        const r = await platformAction(env, cred.jwt, ins.id, action);
+        await logLine(env, "Power", `\u5DF2\u4E0B\u53D1 ${action}\uFF08\u5B9E\u4F8B ${ins.id}\uFF09`);
         return json({ ok: true, via: `instance/${action}`, data: r.data || r });
       } catch (e) {
         return json({ ok: false, error: e.message }, 500);
@@ -2143,10 +1286,10 @@ var index_default = {
           return json({ ok: false, error: "\u8BF7\u6C42\u4F53\u4E0D\u662F\u5408\u6CD5 JSON" }, 400);
         }
         if (typeof body.enabled !== "boolean") return json({ ok: false, error: "enabled \u5FC5\u987B\u662F true \u6216 false" }, 400);
-        const snap = await readSnapshot(env2);
+        const snap = await readSnapshot(env);
         snap.enabled = body.enabled;
-        await writeSnapshot(env2, snap);
-        await logLine(env2, "Config", `\u4FDD\u6D3B\u5F00\u5173\u8BBE\u4E3A ${snap.enabled}`);
+        await writeSnapshot(env, snap);
+        await logLine(env, "Config", `\u4FDD\u6D3B\u5F00\u5173\u8BBE\u4E3A ${snap.enabled}`);
         return json({ ok: true, enabled: snap.enabled });
       } catch (e) {
         console.error("[config]", e);
@@ -2156,15 +1299,15 @@ var index_default = {
     return json({ error: "not_found" }, 404);
   }
 };
-function checkPanelAuth(request, env2) {
-  if (!env2.PANEL_PASSWORD) return true;
+function checkPanelAuth(request, env) {
+  if (!env.PANEL_PASSWORD) return true;
   const h = request.headers.get("authorization") || "";
   if (!h.startsWith("Basic ")) return false;
   try {
     const decoded = atob(h.slice(6));
     const idx = decoded.indexOf(":");
     const pass = idx >= 0 ? decoded.slice(idx + 1) : "";
-    return timingSafeEqualStr(pass, env2.PANEL_PASSWORD);
+    return timingSafeEqualStr(pass, env.PANEL_PASSWORD);
   } catch {
     return false;
   }
@@ -2177,7 +1320,7 @@ function timingSafeEqualStr(a, b) {
   return diff === 0;
 }
 __name(timingSafeEqualStr, "timingSafeEqualStr");
-function unauthorized(env2) {
+function unauthorized(env) {
   return new Response("\u9700\u8981\u9762\u677F\u5BC6\u7801", {
     status: 401,
     headers: { "WWW-Authenticate": `Basic realm="teleagent-keepalive", charset="UTF-8"`, "Content-Type": "text/plain; charset=utf-8" }
@@ -2195,7 +1338,7 @@ function htmlResponse(body) {
   return new Response(body, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
 }
 __name(htmlResponse, "htmlResponse");
-function renderPanel(env2) {
+function renderPanel(env) {
   return `<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>TeleAgent \u4FDD\u6D3B \xB7 Workers</title>
@@ -2210,7 +1353,7 @@ button{font:inherit;padding:6px 14px;border:1px solid #8886;border-radius:8px;ba
 code{font-size:12px;word-break:break-all}.muted{opacity:.65}
 </style></head><body>
 <h1>TeleAgent \u4FDD\u6D3B \xB7 Cloudflare Workers</h1>
-<p class="muted">Cron \u6BCF\u5206\u949F\u4E00\u8F6E\uFF1Ainstance/list \u2192 \u5FC3\u8DF3 \u2192 \u6362\u7968\uFF1B\u5173\u673A\u81EA\u52A8\u4E0B\u53D1\u5F00\u673A\u3002\u72B6\u6001\u6BCF 15 \u79D2\u5237\u65B0\u3002</p>
+<p class="muted">Cron \u6BCF\u5206\u949F\u5DE1\u68C0\uFF0C\u6309\u968F\u673A\u95F4\u9694\uFF08\u9ED8\u8BA4 1~4 \u5206\u949F\uFF09\u53D1\u4E00\u8F6E\u4FDD\u6D3B\uFF1Ainstance/list \u2192 \u5FC3\u8DF3 \u2192 \u6362\u7968\uFF1B\u5173\u673A\u81EA\u52A8\u4E0B\u53D1\u5F00\u673A\u3002\u968F\u673A\u95F4\u9694\u53EF\u89C4\u907F\u5E73\u53F0\u56FA\u5B9A\u9891\u7387\u5BA1\u8BA1\u3002\u72B6\u6001\u6BCF 15 \u79D2\u5237\u65B0\u3002</p>
 <div class="card" id="status">\u52A0\u8F7D\u4E2D\u2026</div>
 <h2>\u64CD\u4F5C</h2>
 <div id="actions">
@@ -2233,6 +1376,9 @@ document.getElementById('status').innerHTML='<div class="kv">'+
  row('\u4FDD\u6D3B\u8F6E\u6570',esc(k.cycles))+row('\u5FC3\u8DF3\u6B21\u6570',esc(k.heartbeats))+row('\u81EA\u6108\u6B21\u6570',esc(k.healed))+
  row('\u4E0A\u6B21\u6362\u7968',k.last_ticket_at?new Date(k.last_ticket_at).toLocaleString():'-')+
  row('\u4E0A\u6B21\u8FD0\u884C',k.last_run_at?new Date(k.last_run_at).toLocaleString():'-')+
+ row('\u4E0B\u6B21\u6267\u884C',k.next_due_at?new Date(k.next_due_at).toLocaleString():'-')+
+ row('\u4E0A\u6B21\u95F4\u9694',k.last_interval_sec?esc(k.last_interval_sec)+' \u79D2':'-')+
+ row('\u95F4\u9694\u8303\u56F4',esc((k.interval_range||[]).join('~'))+' \u79D2')+
  row('JWT \u6765\u6E90',esc(k.jwt_source))+row('JWT \u5230\u671F',k.jwt_expires_at?new Date(k.jwt_expires_at).toLocaleString():'-')+
  row('\u4E0A\u6B21\u9519\u8BEF',esc(k.last_error||'-'))+'</div>';
 const tb=document.querySelector('#events tbody');tb.innerHTML='';
@@ -2251,4 +1397,3 @@ __name(renderPanel, "renderPanel");
 export {
   index_default as default
 };
-//# sourceMappingURL=index.js.map
