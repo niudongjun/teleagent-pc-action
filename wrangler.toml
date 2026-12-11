@@ -7,10 +7,8 @@ compatibility_flags = ["nodejs_compat"]
 [triggers]
 crons = ["* * * * *"]
 
-# 状态存储：JWT、保活状态快照、事件日志
-[[kv_namespaces]]
-binding = "STATE"
-id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
+# 状态存储 KV：在 Cloudflare 界面绑定（Settings -> Bindings -> Add -> KV namespace）
+# Variable name 必须填 STATE，namespace 选你新建的 KV。这样不必把 namespace ID 写进仓库。
 
 # 变量（非敏感，可直接写这里）
 [vars]
