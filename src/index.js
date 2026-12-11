@@ -188,13 +188,19 @@ export default {
     }
     if (path === '/api/config' && request.method === 'POST') {
       if (needAuth && !authOk) return json({ error: 'unauthorized' }, 401);
-      let body = {};
-      try { body = await request.json(); } catch {}
-      const snap = await readSnapshot(env);
-      if (typeof body.enabled === 'boolean') snap.enabled = body.enabled;
-      await writeSnapshot(env, snap);
-      await logLine(env, 'Config', `保活开关设为 ${snap.enabled}`);
-      return json({ ok: true, enabled: snap.enabled });
+      try {
+        let body = {};
+        try { body = await request.json(); } catch { return json({ ok: false, error: '请求体不是合法 JSON' }, 400); }
+        if (typeof body.enabled !== 'boolean') return json({ ok: false, error: 'enabled 必须是 true 或 false' }, 400);
+        const snap = await readSnapshot(env);
+        snap.enabled = body.enabled;
+        await writeSnapshot(env, snap);
+        await logLine(env, 'Config', `保活开关设为 ${snap.enabled}`);
+        return json({ ok: true, enabled: snap.enabled });
+      } catch (e) {
+        console.error('[config]', e);
+        return json({ ok: false, error: 'config_failed: ' + String(e.message).slice(0, 200) }, 500);
+      }
     }
 
     return json({ error: 'not_found' }, 404);
@@ -270,7 +276,8 @@ code{font-size:12px;word-break:break-all}.muted{opacity:.65}
 <div class="card"><table id="events"><thead><tr><th>时间</th><th>来源</th><th>内容</th></tr></thead><tbody></tbody></table></div>
 <script>
 const stateText=${JSON.stringify(STATUS_TEXT)};
-async function load(){try{const r=await fetch('/api/status');if(r.status===401){location.reload();return}const txt=await r.text();let d;try{d=JSON.parse(txt)}catch(e){document.getElementById('status').textContent='状态接口返回非JSON(HTTP '+r.status+'): '+txt.slice(0,200);return}const k=d.keepalive||{};
+async function jsonFetch(path,opt){const r=await fetch(path,opt);if(r.status===401){location.reload();throw new Error('需要登录')}const txt=await r.text();let d;try{d=JSON.parse(txt)}catch(e){throw new Error('响应非JSON(HTTP '+r.status+'): '+txt.slice(0,200))}if(!r.ok&&d&&!d.error)d.error='HTTP '+r.status;return d}
+async function load(){try{const d=await jsonFetch('/api/status');const k=d.keepalive||{};
 const badge='<span class="badge '+esc(k.state||'off')+'">'+esc(k.state||'-')+'</span>';
 document.getElementById('status').innerHTML='<div class="kv">'+
  row('运行状态',badge)+row('实例 ID',esc(k.instance_id))+row('实例状态',esc(k.instance_status_text||k.instance_status||'-'))+
@@ -284,8 +291,8 @@ const tb=document.querySelector('#events tbody');tb.innerHTML='';
 }catch(e){document.getElementById('status').textContent='加载失败: '+e.message}}
 function row(k,v){return '<b>'+k+'</b><div>'+v+'</div>'}
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
-async function act(path,method,body){try{const r=await fetch(path,{method,headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});const txt=await r.text();let d;try{d=JSON.parse(txt)}catch(e){d={ok:false,http_status:r.status,error:'响应非JSON',raw:txt.slice(0,300)}}document.getElementById('actionNote').textContent=JSON.stringify(d).slice(0,400);load()}catch(e){document.getElementById('actionNote').textContent='失败: '+e.message}}
-async function toggle(){const d=await (await fetch('/api/status')).json();await act('/api/config','POST',{enabled:!(d.keepalive&&d.keepalive.enabled)})}
+async function act(path,method,body){try{const opt={method,headers:{'Content-Type':'application/json','Accept':'application/json'},body:body?JSON.stringify(body):undefined};const d=await jsonFetch(path,opt);document.getElementById('actionNote').textContent=JSON.stringify(d).slice(0,400);load()}catch(e){document.getElementById('actionNote').textContent='失败: '+e.message;load()}}
+async function toggle(){try{const d=await jsonFetch('/api/status');const current=!!(d.keepalive&&d.keepalive.enabled);await act('/api/config','POST',{enabled:!current})}catch(e){document.getElementById('actionNote').textContent='切换失败: '+e.message}}
 load();setInterval(load,15000);
 </script></body></html>`;
 }
