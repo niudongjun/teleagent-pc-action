@@ -16,7 +16,8 @@ const logLine = (env, tag, msg) => {
 };
 
 // ---------- 凭证获取：KV 动态 JWT 优先，失效时用账号密码自动重登 ----------
-async function obtainJwt(env, snap, forceRelogin = false) {
+// skipBackoff=true 用于手动端点（用户主动排障时不被退避挡住）；Cron 自动路径传 false。
+async function obtainJwt(env, snap, forceRelogin = false, skipBackoff = false) {
   let { jwt, source } = await readJwt(env);
   const exp = jwt ? jwtExpiry(jwt) : null;
   const nearExpiry = exp && (exp - Date.now() < 6 * 3600 * 1000); // 剩余不足 6h 视为临期
@@ -32,23 +33,37 @@ async function obtainJwt(env, snap, forceRelogin = false) {
     return { jwt: jwt || '', source, exp, needsSave: false, error: nearExpiry ? 'JWT 临期但未配置账号密码，无法自动续期' : '无有效 JWT 且未配置账号密码' };
   }
 
+  // 指数退避：连续失败后按 1/2/4/8...30 分钟封顶间隔重试，避免无人值守时
+  // 高频打登录接口触发平台风控（封 IP / 锁账号）。手动端点可跳过。
+  const now = Date.now();
+  if (!skipBackoff && snap.next_auth_retry_at && now < snap.next_auth_retry_at) {
+    const waitSec = Math.ceil((snap.next_auth_retry_at - now) / 1000);
+    return { jwt: jwt || '', source, exp, needsSave: false, error: `登录退避中（已连续失败 ${snap.auth_fail_count} 次），约 ${waitSec}s 后自动重试` };
+  }
+
   const login = new Login(env, (m) => console.log('[Login]', m));
   try {
     const r = await login.loginByPassword(account, password);
     const newJwt = r.operationToken;
     await writeJwt(env, newJwt);
     const newExp = jwtExpiry(newJwt);
+    snap.auth_fail_count = 0;            // 成功则重置退避
+    snap.next_auth_retry_at = null;
     await logLine(env, 'Auth', `自动登录成功，JWT 已更新（来源 ${source || '无'} → auto，到期 ${newExp ? new Date(newExp).toISOString() : '未知'}）`);
     return { jwt: newJwt, source: 'auto', exp: newExp, needsSave: true, relogined: true };
   } catch (e) {
-    for (const line of (login.diag || []).slice(-20)) await appendEvent(env, 'warn', 'LoginDiag', line);
-    await logLine(env, 'Auth', `自动登录失败: ${String(e.message).slice(0, 160)}`);
+    snap.auth_fail_count = (snap.auth_fail_count || 0) + 1;
+    const backoffMin = Math.min(30, Math.pow(2, snap.auth_fail_count - 1)); // 1,2,4,8,16,30,30...
+    snap.next_auth_retry_at = now + backoffMin * 60 * 1000;
+    for (const line of (login.diag || []).slice(-10)) await appendEvent(env, 'warn', 'LoginDiag', line);
+    await logLine(env, 'Auth', `自动登录失败（第 ${snap.auth_fail_count} 次，${backoffMin} 分钟后重试）: ${String(e.message).slice(0, 120)}`);
     return { jwt: jwt || '', source, exp, needsSave: false, error: '自动登录失败: ' + e.message };
   }
 }
 
 // ---------- 一轮保活（Cron 与手动共用）----------
-async function keepaliveTick(env) {
+// skipBackoff：手动触发（/api/tick）时传 true，排障不被登录退避挡住；Cron 传 false。
+async function keepaliveTick(env, skipBackoff = false) {
   const snap = await readSnapshot(env);
   if (snap.enabled === false) {
     snap.state = 'off';
@@ -57,7 +72,7 @@ async function keepaliveTick(env) {
     return { skipped: true, reason: 'disabled' };
   }
 
-  let cred = await obtainJwt(env, snap, false);
+  let cred = await obtainJwt(env, snap, false, skipBackoff);
   if (!cred.jwt) {
     Object.assign(snap, {
       state: 'no_cred', last_error: cred.error || '无凭证',
@@ -124,7 +139,13 @@ async function scheduleNext(env, snap) {
 // Cron 每轮调用：未到排期则跳过；到点则执行并重排下一次。
 async function scheduledTick(env) {
   const snap = await readSnapshot(env);
-  if (snap.enabled === false) return keepaliveTick(env); // 暂停态直接走禁用分支
+  if (snap.enabled === false) {
+    // 暂停态：仅刷新状态时间戳，不发请求、不重排（避免 keepaliveTick 再重复读写一次）
+    snap.state = 'off';
+    snap.last_run_at = new Date().toISOString();
+    await writeSnapshot(env, snap);
+    return { skipped: true, reason: 'disabled' };
+  }
   const now = Date.now();
   if (snap.next_due_at && now < snap.next_due_at) {
     return { skipped: true, reason: 'not_due', wait_sec: Math.ceil((snap.next_due_at - now) / 1000) };
@@ -176,6 +197,8 @@ export default {
           next_due_at: snap.next_due_at,
           last_interval_sec: snap.last_interval_sec,
           interval_range: [clampInt(env.KEEPALIVE_MIN_SEC, 60, 10, 3600), clampInt(env.KEEPALIVE_MAX_SEC, 240, 10, 3600)],
+          auth_fail_count: snap.auth_fail_count || 0,
+          next_auth_retry_at: snap.next_auth_retry_at,
         },
         events: events.slice(0, 40),
         events_count: events.length,
@@ -206,7 +229,7 @@ export default {
       if (!env.ALLOW_MANUAL_TICK) return json({ error: '手动触发未开启（设 ALLOW_MANUAL_TICK=1）' }, 403);
       // 登录/换票链路较慢，放后台执行，避免请求超时返回非 JSON 错误页
       ctx.waitUntil((async () => {
-        await keepaliveTick(env);
+        await keepaliveTick(env, true); // 手动排障跳过登录退避
         await scheduleNext(env, await readSnapshot(env)); // 手动执行后同样重排，避免与 Cron 撞车
       })().catch((e) => console.error('[tick]', e)));
       return json({ ok: true, queued: true, note: '已后台触发，请稍后查看状态与日志' });
@@ -215,7 +238,7 @@ export default {
       if (needAuth && !authOk) return json({ error: 'unauthorized' }, 401);
       if (!env.ALLOW_MANUAL_TICK) return json({ error: '未开启（设 ALLOW_MANUAL_TICK=1）' }, 403);
       try {
-        const cred = await obtainJwt(env, await readSnapshot(env), false);
+        const cred = await obtainJwt(env, await readSnapshot(env), false, true);
         if (!cred.jwt) throw new Error(cred.error || '无凭证');
         const snap = await readSnapshot(env);
         const ins = await resolveInstance(env, cred.jwt, snap.instance_id);
@@ -234,7 +257,7 @@ export default {
       if (!['restart', 'cancel', 'rebuild'].includes(action)) return json({ error: 'action 必须是 restart/cancel/rebuild' }, 400);
       if (action === 'rebuild' && body.confirm !== 'RESET') return json({ error: '重置需 confirm=RESET' }, 400);
       try {
-        const cred = await obtainJwt(env, await readSnapshot(env), false);
+        const cred = await obtainJwt(env, await readSnapshot(env), false, true);
         if (!cred.jwt) throw new Error(cred.error || '无凭证');
         const snap = await readSnapshot(env);
         const ins = await resolveInstance(env, cred.jwt, snap.instance_id);
@@ -349,6 +372,7 @@ document.getElementById('status').innerHTML='<div class="kv">'+
  row('上次间隔',k.last_interval_sec?esc(k.last_interval_sec)+' 秒':'-')+
  row('间隔范围',esc((k.interval_range||[]).join('~'))+' 秒')+
  row('JWT 来源',esc(k.jwt_source))+row('JWT 到期',k.jwt_expires_at?new Date(k.jwt_expires_at).toLocaleString():'-')+
+ (k.auth_fail_count?row('登录退避','连续失败 '+esc(k.auth_fail_count)+' 次，约 '+(k.next_auth_retry_at?Math.max(0,Math.ceil((k.next_auth_retry_at-Date.now())/1000)):0)+'s 后重试'):'')+
  row('上次错误',esc(k.last_error||'-'))+'</div>';
 const tb=document.querySelector('#events tbody');tb.innerHTML='';
 const evs=d.events||[];const dbg=d.debug||{};
