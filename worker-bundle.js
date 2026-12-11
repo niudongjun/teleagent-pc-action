@@ -1312,6 +1312,15 @@ var Login = class {
     this.API = (env2.LOGIN_API || "https://www.teleai.com.cn/teleai-api").replace(/\/+$/, "");
     this.UA = env2.UA || "Mozilla/5.0";
     this.log = log3;
+    this.diag = [];
+  }
+  diagLog(msg) {
+    const line = String(msg).slice(0, 280);
+    this.diag.push(line);
+    if (this.diag.length > 40) this.diag.shift();
+    try {
+      console.log("[Login]", line);
+    } catch {}
   }
   async req(url, { method = "POST", body, headers: headers2 = {}, redirect } = {}) {
     const h = { "User-Agent": this.UA, Origin: "https://www.teleai.com.cn", Referer: REFERER, ...headers2 };
@@ -1520,7 +1529,7 @@ var Login = class {
     const jar = {};
     this.collectCookies(cbRes, jar, "cb");
     const cbLoc = cbRes.headers.get("location");
-    console.log(`[Login] \u56DE\u8DF3\u9996\u54CD: ${cbRes.status} location=${cbLoc || "(none)"} cookie=[${Object.keys(jar).join(",")}]`);
+    this.diagLog(`\u56DE\u8DF3\u9996\u54CD: ${cbRes.status} location=${cbLoc || "(none)"} cookie=[${Object.keys(jar).join(",")}]`);
     if (jar.operationToken) {
       this.log("\u5DF2\u6362\u53D6 operationToken");
       return { operationToken: jar.operationToken };
@@ -1565,7 +1574,7 @@ var Login = class {
       if (i > 0) {
         const k = nv.slice(0, i).trim();
         jar[k] = nv.slice(i + 1);
-        console.log(`[Login] cookie${tag ? "[" + tag + "]" : ""}: ${k} (len ${jar[k].length})`);
+        this.diagLog(`cookie${tag ? "[" + tag + "]" : ""}: ${k} (len ${jar[k].length})`);
       }
     }
   }
@@ -1621,7 +1630,7 @@ var Login = class {
       });
       const loc = res.headers.get("location");
       const locText = loc ? new URL(loc, current).toString().slice(0, 160) : "(none)";
-      console.log(`[Login] hop${hop + 1}: ${res.status} ${u.host}${u.pathname.slice(0, 60)} loc=${locText} cookie=[${Object.keys(jar).join(",")}]`);
+      this.diagLog(`hop${hop + 1}: ${res.status} ${u.host}${u.pathname.slice(0, 60)} loc=${locText} cookie=[${Object.keys(jar).join(",")}]`);
       this.collectCookies(res, jar, `hop${hop + 1}`);
       if (jar.operationToken) {
         this.log(`\u5DF2\u6362\u53D6 operationToken\uFF08hop${hop + 1} cookie\uFF09`);
@@ -1643,7 +1652,7 @@ var Login = class {
         this.log(`\u5DF2\u6362\u53D6 operationToken\uFF08hop${hop + 1} \u54CD\u5E94\u4F53\uFF09`);
         return bodyTok;
       }
-      console.log(`[Login] hop${hop + 1} \u54CD\u5E94\u4F53\u524D200\u5B57: ${html.slice(0, 200).replace(/\s+/g, " ")}`);
+      this.diagLog(`hop${hop + 1} \u54CD\u5E94\u4F53\u524D200\u5B57: ${html.slice(0, 200).replace(/\s+/g, " ")}`);
       const m = html.match(/window\.location(?:\.href)?\s*=\s*['"]([^'"]+)['"]/) || html.match(/location\.replace\(\s*['"]([^'"]+)['"]\s*\)/);
       if (m) {
         current = new URL(m[1], current).toString();
@@ -1653,7 +1662,7 @@ var Login = class {
         current = new URL(loc, current).toString();
         continue;
       }
-      console.log(`[Login] hop${hop + 1} \u7EC8\u6B62\uFF1A\u65E0 token\u3001\u65E0 JS \u8DF3\u8F6C\u3001\u65E0\u53EF\u8DDF\u968F Location`);
+      this.diagLog(`hop${hop + 1} \u7EC8\u6B62\uFF1A\u65E0 token\u3001\u65E0 JS \u8DF3\u8F6C\u3001\u65E0\u53EF\u8DDF\u968F Location`);
       break;
     }
     throw new Error("\u8DF3\u8F6C\u94FE\u672A\u62FF\u5230 operationToken\uFF08\u8BE6\u89C1\u4E0A\u65B9 hop \u65E5\u5FD7\uFF09");
@@ -1949,8 +1958,8 @@ async function obtainJwt(env2, snap, forceRelogin = false) {
   if (!account || !password) {
     return { jwt: jwt || "", source, exp, needsSave: false, error: nearExpiry ? "JWT \u4E34\u671F\u4F46\u672A\u914D\u7F6E\u8D26\u53F7\u5BC6\u7801\uFF0C\u65E0\u6CD5\u81EA\u52A8\u7EED\u671F" : "\u65E0\u6709\u6548 JWT \u4E14\u672A\u914D\u7F6E\u8D26\u53F7\u5BC6\u7801" };
   }
+  const login = new login_default(env2, (m) => console.log("[Login]", m));
   try {
-    const login = new login_default(env2, (m) => console.log("[Login]", m));
     const r = await login.loginByPassword(account, password);
     const newJwt = r.operationToken;
     await writeJwt(env2, newJwt);
@@ -1958,6 +1967,7 @@ async function obtainJwt(env2, snap, forceRelogin = false) {
     await logLine(env2, "Auth", `\u81EA\u52A8\u767B\u5F55\u6210\u529F\uFF0CJWT \u5DF2\u66F4\u65B0\uFF08\u6765\u6E90 ${source || "\u65E0"} \u2192 auto\uFF0C\u5230\u671F ${newExp ? new Date(newExp).toISOString() : "\u672A\u77E5"}\uFF09`);
     return { jwt: newJwt, source: "auto", exp: newExp, needsSave: true, relogined: true };
   } catch (e) {
+    for (const line of (login.diag || []).slice(-20)) await appendEvent(env2, "warn", "LoginDiag", line);
     await logLine(env2, "Auth", `\u81EA\u52A8\u767B\u5F55\u5931\u8D25: ${String(e.message).slice(0, 160)}`);
     return { jwt: jwt || "", source, exp, needsSave: false, error: "\u81EA\u52A8\u767B\u5F55\u5931\u8D25: " + e.message };
   }
