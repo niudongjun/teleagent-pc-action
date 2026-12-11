@@ -792,16 +792,15 @@ var REFERERS = [
   "https://agent.teleai.com.cn/teleagent/index"
 ];
 var pick = /* @__PURE__ */ __name((arr) => arr[Math.floor(Math.random() * arr.length)], "pick");
-function headers(jwt, env) {
+function headers(jwt, env, hasBody = false) {
   const ua = env.UA && Math.random() < 0.25 ? env.UA : pick(UA_POOL);
   const major = (ua.match(/Chrome\/(\d+)/) || ua.match(/Edg\/(\d+)/) || [])[1] || "137";
   const brands = ua.includes("Edg/") ? `"Microsoft Edge";v="${major}", "Chromium";v="${major}", "Not?A_Brand";v="99"` : `"Chromium";v="${major}", "Google Chrome";v="${major}", "Not?A_Brand";v="99"`;
-  return {
+  const h = {
     "User-Agent": ua,
     Accept: "application/json, text/plain, */*",
     "Accept-Language": pick(LANG_POOL),
     "Cache-Control": "no-cache",
-    "Content-Type": "application/json",
     Cookie: `operationToken=${jwt}`,
     Origin: "https://agent.teleai.com.cn",
     Referer: pick(REFERERS),
@@ -813,6 +812,8 @@ function headers(jwt, env) {
     "sec-ch-ua-platform": '"Windows"',
     "x-client-platform": "web"
   };
+  if (hasBody) h["Content-Type"] = "application/json";
+  return h;
 }
 __name(headers, "headers");
 async function api(env, jwt, method, path, body) {
@@ -820,7 +821,7 @@ async function api(env, jwt, method, path, body) {
   const data = body ? JSON.stringify(body) : null;
   const res = await fetch(base + path, {
     method,
-    headers: Object.assign(headers(jwt, env), data ? { "Content-Length": String(new TextEncoder().encode(data).length) } : {}),
+    headers: headers(jwt, env, !!data),
     body: data || void 0,
     signal: AbortSignal.timeout(2e4)
   });
@@ -979,6 +980,10 @@ function defaultSnapshot() {
     // 下次应执行保活的时间戳(ms)，由随机间隔调度写入
     last_interval_sec: null,
     // 上一轮随机得到的间隔秒数
+    auth_fail_count: 0,
+    // 自动登录连续失败次数（用于指数退避）
+    next_auth_retry_at: null,
+    // 下次允许自动登录的时间戳(ms)，退避期内不再尝试
     updated_at: null
   };
 }
@@ -1063,7 +1068,7 @@ var logLine = /* @__PURE__ */ __name((env, tag, msg) => {
   console.log(`[${tag}]`, msg);
   return appendEvent(env, "info", tag, msg);
 }, "logLine");
-async function obtainJwt(env, snap, forceRelogin = false) {
+async function obtainJwt(env, snap, forceRelogin = false, skipBackoff = false) {
   let { jwt, source } = await readJwt(env);
   const exp = jwt ? jwtExpiry(jwt) : null;
   const nearExpiry = exp && exp - Date.now() < 6 * 3600 * 1e3;
@@ -1075,22 +1080,32 @@ async function obtainJwt(env, snap, forceRelogin = false) {
   if (!account || !password) {
     return { jwt: jwt || "", source, exp, needsSave: false, error: nearExpiry ? "JWT \u4E34\u671F\u4F46\u672A\u914D\u7F6E\u8D26\u53F7\u5BC6\u7801\uFF0C\u65E0\u6CD5\u81EA\u52A8\u7EED\u671F" : "\u65E0\u6709\u6548 JWT \u4E14\u672A\u914D\u7F6E\u8D26\u53F7\u5BC6\u7801" };
   }
+  const now = Date.now();
+  if (!skipBackoff && snap.next_auth_retry_at && now < snap.next_auth_retry_at) {
+    const waitSec = Math.ceil((snap.next_auth_retry_at - now) / 1e3);
+    return { jwt: jwt || "", source, exp, needsSave: false, error: `\u767B\u5F55\u9000\u907F\u4E2D\uFF08\u5DF2\u8FDE\u7EED\u5931\u8D25 ${snap.auth_fail_count} \u6B21\uFF09\uFF0C\u7EA6 ${waitSec}s \u540E\u81EA\u52A8\u91CD\u8BD5` };
+  }
   const login = new login_default(env, (m) => console.log("[Login]", m));
   try {
     const r = await login.loginByPassword(account, password);
     const newJwt = r.operationToken;
     await writeJwt(env, newJwt);
     const newExp = jwtExpiry(newJwt);
+    snap.auth_fail_count = 0;
+    snap.next_auth_retry_at = null;
     await logLine(env, "Auth", `\u81EA\u52A8\u767B\u5F55\u6210\u529F\uFF0CJWT \u5DF2\u66F4\u65B0\uFF08\u6765\u6E90 ${source || "\u65E0"} \u2192 auto\uFF0C\u5230\u671F ${newExp ? new Date(newExp).toISOString() : "\u672A\u77E5"}\uFF09`);
     return { jwt: newJwt, source: "auto", exp: newExp, needsSave: true, relogined: true };
   } catch (e) {
-    for (const line of (login.diag || []).slice(-20)) await appendEvent(env, "warn", "LoginDiag", line);
-    await logLine(env, "Auth", `\u81EA\u52A8\u767B\u5F55\u5931\u8D25: ${String(e.message).slice(0, 160)}`);
+    snap.auth_fail_count = (snap.auth_fail_count || 0) + 1;
+    const backoffMin = Math.min(30, Math.pow(2, snap.auth_fail_count - 1));
+    snap.next_auth_retry_at = now + backoffMin * 60 * 1e3;
+    for (const line of (login.diag || []).slice(-10)) await appendEvent(env, "warn", "LoginDiag", line);
+    await logLine(env, "Auth", `\u81EA\u52A8\u767B\u5F55\u5931\u8D25\uFF08\u7B2C ${snap.auth_fail_count} \u6B21\uFF0C${backoffMin} \u5206\u949F\u540E\u91CD\u8BD5\uFF09: ${String(e.message).slice(0, 120)}`);
     return { jwt: jwt || "", source, exp, needsSave: false, error: "\u81EA\u52A8\u767B\u5F55\u5931\u8D25: " + e.message };
   }
 }
 __name(obtainJwt, "obtainJwt");
-async function keepaliveTick(env) {
+async function keepaliveTick(env, skipBackoff = false) {
   const snap = await readSnapshot(env);
   if (snap.enabled === false) {
     snap.state = "off";
@@ -1098,7 +1113,7 @@ async function keepaliveTick(env) {
     await writeSnapshot(env, snap);
     return { skipped: true, reason: "disabled" };
   }
-  let cred = await obtainJwt(env, snap, false);
+  let cred = await obtainJwt(env, snap, false, skipBackoff);
   if (!cred.jwt) {
     Object.assign(snap, {
       state: "no_cred",
@@ -1155,7 +1170,12 @@ async function scheduleNext(env, snap) {
 __name(scheduleNext, "scheduleNext");
 async function scheduledTick(env) {
   const snap = await readSnapshot(env);
-  if (snap.enabled === false) return keepaliveTick(env);
+  if (snap.enabled === false) {
+    snap.state = "off";
+    snap.last_run_at = (/* @__PURE__ */ new Date()).toISOString();
+    await writeSnapshot(env, snap);
+    return { skipped: true, reason: "disabled" };
+  }
   const now = Date.now();
   if (snap.next_due_at && now < snap.next_due_at) {
     return { skipped: true, reason: "not_due", wait_sec: Math.ceil((snap.next_due_at - now) / 1e3) };
@@ -1204,7 +1224,9 @@ var index_default = {
           last_error: snap.last_error,
           next_due_at: snap.next_due_at,
           last_interval_sec: snap.last_interval_sec,
-          interval_range: [clampInt(env.KEEPALIVE_MIN_SEC, 60, 10, 3600), clampInt(env.KEEPALIVE_MAX_SEC, 240, 10, 3600)]
+          interval_range: [clampInt(env.KEEPALIVE_MIN_SEC, 60, 10, 3600), clampInt(env.KEEPALIVE_MAX_SEC, 240, 10, 3600)],
+          auth_fail_count: snap.auth_fail_count || 0,
+          next_auth_retry_at: snap.next_auth_retry_at
         },
         events: events.slice(0, 40),
         events_count: events.length,
@@ -1234,7 +1256,7 @@ var index_default = {
       if (needAuth && !authOk) return json({ error: "unauthorized" }, 401);
       if (!env.ALLOW_MANUAL_TICK) return json({ error: "\u624B\u52A8\u89E6\u53D1\u672A\u5F00\u542F\uFF08\u8BBE ALLOW_MANUAL_TICK=1\uFF09" }, 403);
       ctx.waitUntil((async () => {
-        await keepaliveTick(env);
+        await keepaliveTick(env, true);
         await scheduleNext(env, await readSnapshot(env));
       })().catch((e) => console.error("[tick]", e)));
       return json({ ok: true, queued: true, note: "\u5DF2\u540E\u53F0\u89E6\u53D1\uFF0C\u8BF7\u7A0D\u540E\u67E5\u770B\u72B6\u6001\u4E0E\u65E5\u5FD7" });
@@ -1243,7 +1265,7 @@ var index_default = {
       if (needAuth && !authOk) return json({ error: "unauthorized" }, 401);
       if (!env.ALLOW_MANUAL_TICK) return json({ error: "\u672A\u5F00\u542F\uFF08\u8BBE ALLOW_MANUAL_TICK=1\uFF09" }, 403);
       try {
-        const cred = await obtainJwt(env, await readSnapshot(env), false);
+        const cred = await obtainJwt(env, await readSnapshot(env), false, true);
         if (!cred.jwt) throw new Error(cred.error || "\u65E0\u51ED\u8BC1");
         const snap = await readSnapshot(env);
         const ins = await resolveInstance(env, cred.jwt, snap.instance_id);
@@ -1265,7 +1287,7 @@ var index_default = {
       if (!["restart", "cancel", "rebuild"].includes(action)) return json({ error: "action \u5FC5\u987B\u662F restart/cancel/rebuild" }, 400);
       if (action === "rebuild" && body.confirm !== "RESET") return json({ error: "\u91CD\u7F6E\u9700 confirm=RESET" }, 400);
       try {
-        const cred = await obtainJwt(env, await readSnapshot(env), false);
+        const cred = await obtainJwt(env, await readSnapshot(env), false, true);
         if (!cred.jwt) throw new Error(cred.error || "\u65E0\u51ED\u8BC1");
         const snap = await readSnapshot(env);
         const ins = await resolveInstance(env, cred.jwt, snap.instance_id);
@@ -1380,6 +1402,7 @@ document.getElementById('status').innerHTML='<div class="kv">'+
  row('\u4E0A\u6B21\u95F4\u9694',k.last_interval_sec?esc(k.last_interval_sec)+' \u79D2':'-')+
  row('\u95F4\u9694\u8303\u56F4',esc((k.interval_range||[]).join('~'))+' \u79D2')+
  row('JWT \u6765\u6E90',esc(k.jwt_source))+row('JWT \u5230\u671F',k.jwt_expires_at?new Date(k.jwt_expires_at).toLocaleString():'-')+
+ (k.auth_fail_count?row('\u767B\u5F55\u9000\u907F','\u8FDE\u7EED\u5931\u8D25 '+esc(k.auth_fail_count)+' \u6B21\uFF0C\u7EA6 '+(k.next_auth_retry_at?Math.max(0,Math.ceil((k.next_auth_retry_at-Date.now())/1000)):0)+'s \u540E\u91CD\u8BD5'):'')+
  row('\u4E0A\u6B21\u9519\u8BEF',esc(k.last_error||'-'))+'</div>';
 const tb=document.querySelector('#events tbody');tb.innerHTML='';
 const evs=d.events||[];const dbg=d.debug||{};
