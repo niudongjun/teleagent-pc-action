@@ -20,13 +20,17 @@
 
 ## 部署步骤
 
-### 1. 创建 KV namespace
+### 1. 创建 KV namespace（必做）
+
+每个部署者都要建**自己的** KV namespace，不能用仓库里预填的 ID。
 
 ```bash
 npx wrangler kv namespace create STATE
 ```
 
-把输出的 `id` 填进 `wrangler.toml` 里 `[[kv_namespaces]]` 的 `id`（本仓库已配置好真实 ID，无需再改）。
+把命令输出的 `id` 填进 `wrangler.toml` 里 `[[kv_namespaces]]` 的 `id` 字段。
+
+> ⚠️ 仓库里的 `id` 是占位符 `REPLACE_WITH_YOUR_KV_NAMESPACE_ID`，**不替换直接部署会失败**；即使部署成功，读写也会落到错误/别人的命名空间，导致状态、JWT、日志错乱。务必替换成你自己刚创建的那个 32 位 ID。
 
 ### 2. 配置 Secrets
 
