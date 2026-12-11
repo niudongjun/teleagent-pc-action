@@ -25,18 +25,17 @@ const REFERERS = [
 ];
 const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
 
-function headers(jwt, env) {
+function headers(jwt, env, hasBody = false) {
   const ua = env.UA && Math.random() < 0.25 ? env.UA : pick(UA_POOL); // 25% 用配置 UA，其余走随机池
   const major = (ua.match(/Chrome\/(\d+)/) || ua.match(/Edg\/(\d+)/) || [])[1] || '137';
   const brands = ua.includes('Edg/')
     ? `"Microsoft Edge";v="${major}", "Chromium";v="${major}", "Not?A_Brand";v="99"`
     : `"Chromium";v="${major}", "Google Chrome";v="${major}", "Not?A_Brand";v="99"`;
-  return {
+  const h = {
     'User-Agent': ua,
     Accept: 'application/json, text/plain, */*',
     'Accept-Language': pick(LANG_POOL),
     'Cache-Control': 'no-cache',
-    'Content-Type': 'application/json',
     Cookie: `operationToken=${jwt}`,
     Origin: 'https://agent.teleai.com.cn',
     Referer: pick(REFERERS),
@@ -48,14 +47,18 @@ function headers(jwt, env) {
     'sec-ch-ua-platform': '"Windows"',
     'x-client-platform': 'web',
   };
+  // 真实浏览器的 GET 不带 Content-Type；仅在提交 JSON 体（POST）时携带
+  if (hasBody) h['Content-Type'] = 'application/json';
+  return h;
 }
 
 async function api(env, jwt, method, path, body) {
   const base = String(env.MGR_BASE || 'https://agent.teleai.com.cn/teleagent-manager/v1').replace(/\/+$/, '');
   const data = body ? JSON.stringify(body) : null;
+  // 不手动设 Content-Length：它是 forbidden header，Workers fetch 会按 body 自动计算
   const res = await fetch(base + path, {
     method,
-    headers: Object.assign(headers(jwt, env), data ? { 'Content-Length': String(new TextEncoder().encode(data).length) } : {}),
+    headers: headers(jwt, env, !!data),
     body: data || undefined,
     signal: AbortSignal.timeout(20000),
   });
