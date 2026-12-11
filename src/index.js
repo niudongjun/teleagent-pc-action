@@ -32,8 +32,8 @@ async function obtainJwt(env, snap, forceRelogin = false) {
     return { jwt: jwt || '', source, exp, needsSave: false, error: nearExpiry ? 'JWT 临期但未配置账号密码，无法自动续期' : '无有效 JWT 且未配置账号密码' };
   }
 
+  const login = new Login(env, (m) => console.log('[Login]', m));
   try {
-    const login = new Login(env, (m) => console.log('[Login]', m));
     const r = await login.loginByPassword(account, password);
     const newJwt = r.operationToken;
     await writeJwt(env, newJwt);
@@ -41,6 +41,7 @@ async function obtainJwt(env, snap, forceRelogin = false) {
     await logLine(env, 'Auth', `自动登录成功，JWT 已更新（来源 ${source || '无'} → auto，到期 ${newExp ? new Date(newExp).toISOString() : '未知'}）`);
     return { jwt: newJwt, source: 'auto', exp: newExp, needsSave: true, relogined: true };
   } catch (e) {
+    for (const line of (login.diag || []).slice(-20)) await appendEvent(env, 'warn', 'LoginDiag', line);
     await logLine(env, 'Auth', `自动登录失败: ${String(e.message).slice(0, 160)}`);
     return { jwt: jwt || '', source, exp, needsSave: false, error: '自动登录失败: ' + e.message };
   }
