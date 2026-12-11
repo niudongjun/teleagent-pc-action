@@ -148,8 +148,9 @@ export default {
     if (path === '/api/tick' && request.method === 'POST') {
       if (needAuth && !authOk) return json({ error: 'unauthorized' }, 401);
       if (!env.ALLOW_MANUAL_TICK) return json({ error: '手动触发未开启（设 ALLOW_MANUAL_TICK=1）' }, 403);
-      const r = await keepaliveTick(env);
-      return json(r);
+      // 登录/换票链路较慢，放后台执行，避免请求超时返回非 JSON 错误页
+      ctx.waitUntil(keepaliveTick(env).catch((e) => console.error('[tick]', e)));
+      return json({ ok: true, queued: true, note: '已后台触发，请稍后查看状态与日志' });
     }
     if (path === '/api/open' && request.method === 'POST') {
       if (needAuth && !authOk) return json({ error: 'unauthorized' }, 401);
@@ -269,7 +270,7 @@ code{font-size:12px;word-break:break-all}.muted{opacity:.65}
 <div class="card"><table id="events"><thead><tr><th>时间</th><th>来源</th><th>内容</th></tr></thead><tbody></tbody></table></div>
 <script>
 const stateText=${JSON.stringify(STATUS_TEXT)};
-async function load(){try{const r=await fetch('/api/status');if(r.status===401){location.reload();return}const d=await r.json();const k=d.keepalive||{};
+async function load(){try{const r=await fetch('/api/status');if(r.status===401){location.reload();return}const txt=await r.text();let d;try{d=JSON.parse(txt)}catch(e){document.getElementById('status').textContent='状态接口返回非JSON(HTTP '+r.status+'): '+txt.slice(0,200);return}const k=d.keepalive||{};
 const badge='<span class="badge '+esc(k.state||'off')+'">'+esc(k.state||'-')+'</span>';
 document.getElementById('status').innerHTML='<div class="kv">'+
  row('运行状态',badge)+row('实例 ID',esc(k.instance_id))+row('实例状态',esc(k.instance_status_text||k.instance_status||'-'))+
@@ -283,7 +284,7 @@ const tb=document.querySelector('#events tbody');tb.innerHTML='';
 }catch(e){document.getElementById('status').textContent='加载失败: '+e.message}}
 function row(k,v){return '<b>'+k+'</b><div>'+v+'</div>'}
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
-async function act(path,method,body){try{const r=await fetch(path,{method,headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});const d=await r.json();document.getElementById('actionNote').textContent=JSON.stringify(d).slice(0,300);load()}catch(e){document.getElementById('actionNote').textContent='失败: '+e.message}}
+async function act(path,method,body){try{const r=await fetch(path,{method,headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});const txt=await r.text();let d;try{d=JSON.parse(txt)}catch(e){d={ok:false,http_status:r.status,error:'响应非JSON',raw:txt.slice(0,300)}}document.getElementById('actionNote').textContent=JSON.stringify(d).slice(0,400);load()}catch(e){document.getElementById('actionNote').textContent='失败: '+e.message}}
 async function toggle(){const d=await (await fetch('/api/status')).json();await act('/api/config','POST',{enabled:!(d.keepalive&&d.keepalive.enabled)})}
 load();setInterval(load,15000);
 </script></body></html>`;
