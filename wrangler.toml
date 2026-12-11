@@ -8,8 +8,6 @@ compatibility_flags = ["nodejs_compat"]
 crons = ["* * * * *"]
 
 # 状态存储：JWT、保活状态快照、事件日志
-# TODO: 把下面的 id 换成你真实的 KV namespace ID（32 位十六进制）。
-# 替换前 GitHub Builds / wrangler deploy 会因占位符部署失败；旧版本仍在线。
 [[kv_namespaces]]
 binding = "STATE"
 id = "d09b2b6327d645aaa33493982a83122b"
@@ -25,3 +23,7 @@ UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/137.0.
 STATUS_TEXT = "100=运行中,4=运行中,3=已关机,5=排队中"
 ALLOW_MANUAL_TICK = "1"   # 立即保活 / KV诊断按钮；不想开放改为 "0"
 ALLOW_POWER = "1"         # 重启云电脑按钮；不想开放改为 "0"
+# 保活随机间隔（秒）：Cron 每分钟巡检，仅在排期到点时发请求。
+# 默认 60~240 秒 = 1~4 分钟随机；要 1~5 分钟改 KEEPALIVE_MAX_SEC="300"。
+KEEPALIVE_MIN_SEC = "60"
+KEEPALIVE_MAX_SEC = "240"
