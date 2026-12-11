@@ -1,10 +1,10 @@
 # teleagent-pc-action
 
-> Cloudflare Workers 版 TeleAgent 云电脑保活：Cron 每分钟发心跳/换票，关机自动拉起。原 `teleagent-dashboard` 的保活核心移植。
+> Cloudflare Workers 版 TeleAgent 云电脑保活：Cron 每分钟巡检、按 1~4 分钟随机间隔发心跳/换票，关机自动拉起。原 `teleagent-dashboard` 的保活核心移植。
 
 ## 原项目说明
 
-把 `teleagent-dashboard` 的**保活 / 心跳 / 自愈**核心搬到 Cloudflare Workers。Cron 每分钟触发一轮，云端常驻，不依赖本地电脑是否开机。保留一个只读状态页 + 少量手动端点。
+把 `teleagent-dashboard` 的**保活 / 心跳 / 自愈**核心搬到 Cloudflare Workers。Cron 每分钟巡检一次，到随机排期点才发一轮请求，云端常驻，不依赖本地电脑是否开机。随机间隔 + 浏览器指纹头伪装用于规避平台固定频率审计。保留一个只读状态页 + 少量手动端点。
 
 ## 与本机版的区别
 
@@ -26,7 +26,7 @@
 npx wrangler kv namespace create STATE
 ```
 
-把输出的 `id` 填进 `wrangler.toml` 里 `[[kv_namespaces]]` 的 `id`（当前是占位符 `REPLACE_WITH_YOUR_KV_NAMESPACE_ID`）。
+把输出的 `id` 填进 `wrangler.toml` 里 `[[kv_namespaces]]` 的 `id`（本仓库已配置好真实 ID，无需再改）。
 
 ### 2. 配置 Secrets
 
@@ -82,7 +82,7 @@ npx wrangler trigger scheduled  # 另一个终端手动触发一轮（部分版�
 凡是走 `wrangler deploy` 或 GitHub Builds 自动部署，Worker 的绑定和 `[vars]` **以 `wrangler.toml` 为准**，在 Cloudflare 界面 Settings 里手动加的 KV 绑定、普通变量、Cron 触发器会被覆盖或删除。
 
 - **KV 绑定**：必须把 `[[kv_namespaces]] binding = "STATE" id = "<你的 namespace ID>"` 写进 `wrangler.toml`。不要只在界面绑 `STATE`，下一次 wrangler 部署就会被清掉。
-- **普通变量**：`MGR_BASE` / `LOGIN_API` / `UA` / `STATUS_TEXT` 要改就改 `wrangler.toml`。
+- **普通变量**：`MGR_BASE` / `LOGIN_API` / `UA` / `STATUS_TEXT` / `KEEPALIVE_MIN_SEC` / `KEEPALIVE_MAX_SEC` 要改就改 `wrangler.toml`。
 - **Secrets**：`TA_ACCOUNT` / `TA_PASSWORD` / `TA_JWT` / `PANEL_PASSWORD` 不写进 `wrangler.toml`，放界面 Secrets 或 `wrangler secret put`，不会被部署覆盖。
 - **Dashboard Edit code**：只更新脚本内容，通常不会动绑定；但一旦走 GitHub/wrangler 部署，就会按 `wrangler.toml` 重置。不要混用两种配置方式。
 
@@ -121,8 +121,9 @@ PANEL_PASSWORD=面板密码
 
 ## 机制说明
 
-- **Cron 粒度**：`* * * * *` = 每分钟。Workers Cron 最小粒度就是 1 分钟，30 秒做不到。要 30 秒需 Durable Object alarm（复杂度高、成本上升），本方案不做。
-- **JWT 自动续期**：`obtainJwt` 每次先看 KV 里的动态 JWT（自动重登产生），再看 Secret 注入的静态 JWT；剩余不足 6 小时且配了账号密码 → 调 `loginByPassword` 重登并写回 KV。登录用了 RSA-OAEP / AES-GCM / 滑块识别（纯 WebCrypto + 纯 JS AES-ECB，不依赖 Node 专有 API）。
+- **随机间隔调度**：`* * * * *` 每分钟巡检，但只有到 `next_due_at` 才真正发请求，间隔在 `KEEPALIVE_MIN_SEC`~`KEEPALIVE_MAX_SEC`（默认 60~240 秒）间随机。固定 60 秒的机械节奏最易被平台风控识别，随机化可显著降低特征。要 30 秒以下需 Durable Object alarm（复杂度高、成本上升），本方案不做。
+- **请求头伪装**：保活请求每轮从 UA 池随机选 Chrome/Edge 指纹，补齐 `Accept`/`Accept-Language`/`Sec-Fetch-*`/`sec-ch-ua*` 等同源 fetch 头；鉴权头（`Cookie: operationToken`、`x-client-platform: web`）原样保留。
+- **JWT 自动续期 + 失败退避**：`obtainJwt` 每次先看 KV 里的动态 JWT（自动重登产生），再看 Secret 注入的静态 JWT；剩余不足 6 小时且配了账号密码 → 调 `loginByPassword` 重登并写回 KV。登录用了 RSA-OAEP / AES-GCM / 滑块识别（纯 WebCrypto + 纯 JS AES-ECB，不依赖 Node 专有 API）。**连续登录失败按 1/2/4/8…30 分钟指数退避**，避免无人值守时高频打登录接口触发风控/锁号；手动点"立即保活"可跳过退避排障。
 - **自愈**：`instance/list` 发现 status=3（关机）或 5（排队）→ 下发一次 `instance/start`，下一轮 list 复验。这样规避了 Workers 单轮 CPU 时限（原版的 90 秒阻塞轮询搬不过来）。
 - **状态持久化**：`state:snapshot`（保活状态）、`state:jwt`（动态 JWT）、`state:events`（最近 100 条事件）。KV 最终一致，状态页可能有几秒延迟，不影响保活。
 
