@@ -1519,21 +1519,32 @@ var Login = class {
     const cbRes = await this.req(redirect, { method: "GET", redirect: "manual" });
     const jar = {};
     this.collectCookies(cbRes, jar, "cb");
-    console.log(`[Login] \u56DE\u8DF3\u9996\u54CD: ${cbRes.status} location=${cbRes.headers.get("location") || "(none)"}`);
-    if (!jar.operationToken) {
-      const loc = cbRes.headers.get("location");
-      if (cbRes.status >= 300 && cbRes.status < 400 && loc) {
-        return { operationToken: await this.followRedirectForToken(loc, jar) };
-      }
-      const bodyTok = this.findTokenInText(await cbRes.text());
-      if (bodyTok) {
-        this.log("\u5DF2\u6362\u53D6 operationToken\uFF08\u54CD\u5E94\u4F53\uFF09");
-        return { operationToken: bodyTok };
-      }
-      throw new Error(`\u56DE\u8DF3\u672A\u62FF\u5230 operationToken\uFF08\u72B6\u6001 ${cbRes.status}\uFF09`);
+    const cbLoc = cbRes.headers.get("location");
+    console.log(`[Login] \u56DE\u8DF3\u9996\u54CD: ${cbRes.status} location=${cbLoc || "(none)"} cookie=[${Object.keys(jar).join(",")}]`);
+    if (jar.operationToken) {
+      this.log("\u5DF2\u6362\u53D6 operationToken");
+      return { operationToken: jar.operationToken };
     }
-    this.log("\u5DF2\u6362\u53D6 operationToken");
-    return { operationToken: jar.operationToken };
+    if (cbLoc) {
+      const t = this.tokenFromUrl(new URL(cbLoc, redirect));
+      if (t) {
+        this.log("\u5DF2\u6362\u53D6 operationToken\uFF08\u56DE\u8DF3 URL\uFF09");
+        return { operationToken: t };
+      }
+    }
+    let cbHtml = "";
+    try {
+      cbHtml = await cbRes.text();
+    } catch {}
+    const bodyTok = this.tokenFromText(cbHtml);
+    if (bodyTok) {
+      this.log("\u5DF2\u6362\u53D6 operationToken\uFF08\u56DE\u8DF3\u54CD\u5E94\u4F53\uFF09");
+      return { operationToken: bodyTok };
+    }
+    if (cbRes.status >= 300 && cbRes.status < 400 && cbLoc) {
+      return { operationToken: await this.followRedirectForToken(cbLoc, jar) };
+    }
+    throw new Error(`\u56DE\u8DF3\u672A\u62FF\u5230 operationToken\uFF08\u72B6\u6001 ${cbRes.status}\uFF0Clocation=${cbLoc || "none"}\uFF09`);
   }
   collectCookies(res, jar, tag = "") {
     let cookies = [];
@@ -1564,43 +1575,85 @@ var Login = class {
     const m = text.match(/eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/);
     return m ? m[0] : null;
   }
+  looksLikeToken(v) {
+    return typeof v === "string" && (v.startsWith("eyJ") || (v.match(/\./g) || []).length === 2);
+  }
+  tokenFromUrl(u) {
+    const names = ["operationToken", "token", "accessToken", "jwt"];
+    for (const n of names) {
+      const v = u.searchParams.get(n);
+      if (this.looksLikeToken(v)) return v;
+    }
+    const hash = u.hash ? u.hash.slice(1) : "";
+    if (hash) {
+      const hp = new URLSearchParams(hash);
+      for (const n of names) {
+        const v = hp.get(n);
+        if (this.looksLikeToken(v)) return v;
+      }
+    }
+    return null;
+  }
+  tokenFromText(text) {
+    if (!text) return null;
+    const direct = this.findTokenInText(text);
+    if (direct) return direct;
+    const m = text.match(/["']operationToken["']\s*:\s*["']([^"']+)["']/) || text.match(/operationToken\s*[:=]\s*["']([^"']+)["']/) || text.match(/localStorage\.setItem\(\s*["']operationToken["']\s*,\s*["']([^"']+)["']\s*\)/);
+    return m && this.looksLikeToken(m[1]) ? m[1] : null;
+  }
   async followRedirectForToken(startUrl, jar) {
     let current = startUrl;
     for (let hop = 0; hop < 10 && current; hop++) {
+      let u;
+      try {
+        u = new URL(current);
+      } catch {
+        throw new Error(`\u8DF3\u8F6C\u5730\u5740\u975E\u6CD5: ${String(current).slice(0, 120)}`);
+      }
       const cookieHeader = Object.entries(jar).map(([k, v]) => `${k}=${v}`).join("; ");
+      const headers = { "User-Agent": this.UA };
+      if (cookieHeader) headers.Cookie = cookieHeader;
       const res = await fetch(current, {
         method: "GET",
-        headers: {
-          "User-Agent": this.UA,
-          Origin: "https://www.teleai.com.cn",
-          Referer: REFERER,
-          ...cookieHeader ? { Cookie: cookieHeader } : {}
-        },
+        headers,
         redirect: "manual",
         signal: AbortSignal.timeout(2e4)
       });
-      console.log(`[Login] hop${hop + 1}: ${res.status} ${new URL(current).host}${new URL(current).pathname.slice(0, 60)}`);
-      this.collectCookies(res, jar, `hop${hop + 1}`);
-      if (jar.operationToken) return jar.operationToken;
       const loc = res.headers.get("location");
+      const locText = loc ? new URL(loc, current).toString().slice(0, 160) : "(none)";
+      console.log(`[Login] hop${hop + 1}: ${res.status} ${u.host}${u.pathname.slice(0, 60)} loc=${locText} cookie=[${Object.keys(jar).join(",")}]`);
+      this.collectCookies(res, jar, `hop${hop + 1}`);
+      if (jar.operationToken) {
+        this.log(`\u5DF2\u6362\u53D6 operationToken\uFF08hop${hop + 1} cookie\uFF09`);
+        return jar.operationToken;
+      }
       if (loc) {
-        const u = new URL(loc, current);
-        const t = u.searchParams.get("operationToken") || u.searchParams.get("token");
-        if (t) return t;
+        const t = this.tokenFromUrl(new URL(loc, current));
+        if (t) {
+          this.log(`\u5DF2\u6362\u53D6 operationToken\uFF08hop${hop + 1} URL\uFF09`);
+          return t;
+        }
       }
-      if (res.status >= 300 && res.status < 400 && loc) {
-        current = new URL(loc, current).toString();
-        continue;
+      let html = "";
+      try {
+        html = await res.text();
+      } catch {}
+      const bodyTok = this.tokenFromText(html);
+      if (bodyTok) {
+        this.log(`\u5DF2\u6362\u53D6 operationToken\uFF08hop${hop + 1} \u54CD\u5E94\u4F53\uFF09`);
+        return bodyTok;
       }
-      const html = await res.text();
-      const bodyTok = this.findTokenInText(html);
-      if (bodyTok) return bodyTok;
+      console.log(`[Login] hop${hop + 1} \u54CD\u5E94\u4F53\u524D200\u5B57: ${html.slice(0, 200).replace(/\s+/g, " ")}`);
       const m = html.match(/window\.location(?:\.href)?\s*=\s*['"]([^'"]+)['"]/) || html.match(/location\.replace\(\s*['"]([^'"]+)['"]\s*\)/);
       if (m) {
         current = new URL(m[1], current).toString();
         continue;
       }
-      console.log(`[Login] hop${hop + 1} \u54CD\u5E94\u4F53\u524D120\u5B57: ${html.slice(0, 120).replace(/\s+/g, " ")}`);
+      if (res.status >= 300 && res.status < 400 && loc) {
+        current = new URL(loc, current).toString();
+        continue;
+      }
+      console.log(`[Login] hop${hop + 1} \u7EC8\u6B62\uFF1A\u65E0 token\u3001\u65E0 JS \u8DF3\u8F6C\u3001\u65E0\u53EF\u8DDF\u968F Location`);
       break;
     }
     throw new Error("\u8DF3\u8F6C\u94FE\u672A\u62FF\u5230 operationToken\uFF08\u8BE6\u89C1\u4E0A\u65B9 hop \u65E5\u5FD7\uFF09");
