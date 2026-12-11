@@ -6,13 +6,47 @@
 const STATUS_RUNNING = new Set([100, 4]);
 const STATUS_TEXT = { 100: '运行中', 4: '运行中', 3: '已关机', 5: '排队中' };
 
+// —— 请求头伪装 ——
+// 平台风控会看 User-Agent / Accept-Language / sec-ch-* / Sec-Fetch-* 这组浏览器指纹。
+// 固定一套头 + 固定频率最容易被判定为脚本。这里每轮从真实 UA 池随机取一套，
+// 并补齐同源 fetch 常见的头，使请求看起来像 teleagent 控制台页面发出的 fetch。
+const UA_POOL = [
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36',
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36',
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36',
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Edg/137.0.0.0 Safari/537.36',
+  'Mozilla/5.0 (Windows NT 11.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36',
+];
+const LANG_POOL = ['zh-CN,zh;q=0.9', 'zh-CN,zh;q=0.9,en;q=0.8', 'zh-CN', 'zh;q=0.9,en-US;q=0.8'];
+const REFERERS = [
+  'https://agent.teleai.com.cn/teleagent',
+  'https://agent.teleai.com.cn/teleagent/',
+  'https://agent.teleai.com.cn/teleagent/index',
+];
+const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+
 function headers(jwt, env) {
+  const ua = env.UA && Math.random() < 0.25 ? env.UA : pick(UA_POOL); // 25% 用配置 UA，其余走随机池
+  const major = (ua.match(/Chrome\/(\d+)/) || ua.match(/Edg\/(\d+)/) || [])[1] || '137';
+  const brands = ua.includes('Edg/')
+    ? `"Microsoft Edge";v="${major}", "Chromium";v="${major}", "Not?A_Brand";v="99"`
+    : `"Chromium";v="${major}", "Google Chrome";v="${major}", "Not?A_Brand";v="99"`;
   return {
-    'User-Agent': env.UA || 'Mozilla/5.0',
+    'User-Agent': ua,
+    Accept: 'application/json, text/plain, */*',
+    'Accept-Language': pick(LANG_POOL),
+    'Cache-Control': 'no-cache',
     'Content-Type': 'application/json',
     Cookie: `operationToken=${jwt}`,
+    Origin: 'https://agent.teleai.com.cn',
+    Referer: pick(REFERERS),
+    'Sec-Fetch-Dest': 'empty',
+    'Sec-Fetch-Mode': 'cors',
+    'Sec-Fetch-Site': 'same-origin',
+    'sec-ch-ua': brands,
+    'sec-ch-ua-mobile': '?0',
+    'sec-ch-ua-platform': '"Windows"',
     'x-client-platform': 'web',
-    Referer: 'https://agent.teleai.com.cn/teleagent',
   };
 }
 
