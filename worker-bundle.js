@@ -1531,6 +1531,7 @@ var Login = class {
     const cbLoc = cbRes.headers.get("location");
     this.diagLog(`\u56DE\u8DF3\u9996\u54CD: ${cbRes.status} location=${cbLoc || "(none)"} cookie=[${Object.keys(jar).join(",")}]`);
     if (jar.operationToken) {
+      this.diagLog(`\u5DF2\u6362\u53D6 operationToken\uFF08\u56DE\u8DF3 cookie\uFF0Clen ${jar.operationToken.length}\uFF09`);
       this.log("\u5DF2\u6362\u53D6 operationToken");
       return { operationToken: jar.operationToken };
     }
@@ -1573,8 +1574,16 @@ var Login = class {
       const i = nv.indexOf("=");
       if (i > 0) {
         const k = nv.slice(0, i).trim();
-        jar[k] = nv.slice(i + 1);
-        this.diagLog(`cookie${tag ? "[" + tag + "]" : ""}: ${k} (len ${jar[k].length})`);
+        const v = nv.slice(i + 1);
+        if (v && (!jar[k] || v.length > jar[k].length)) {
+          jar[k] = v;
+          this.diagLog(`cookie${tag ? "[" + tag + "]" : ""}: ${k} (len ${v.length}) accepted`);
+        } else if (!(k in jar)) {
+          jar[k] = v;
+          this.diagLog(`cookie${tag ? "[" + tag + "]" : ""}: ${k} (len 0) stored-empty`);
+        } else {
+          this.diagLog(`cookie${tag ? "[" + tag + "]" : ""}: ${k} (len 0) skipped, kept ${jar[k].length}`);
+        }
       }
     }
   }
