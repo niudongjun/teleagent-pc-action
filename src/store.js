@@ -39,6 +39,8 @@ export function defaultSnapshot() {
     jwt_expires_at: null,
     next_due_at: null,        // 下次应执行保活的时间戳(ms)，由随机间隔调度写入
     last_interval_sec: null,  // 上一轮随机得到的间隔秒数
+    auth_fail_count: 0,       // 自动登录连续失败次数（用于指数退避）
+    next_auth_retry_at: null, // 下次允许自动登录的时间戳(ms)，退避期内不再尝试
     updated_at: null,
   };
 }
