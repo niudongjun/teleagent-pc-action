@@ -37,6 +37,8 @@ export function defaultSnapshot() {
     last_run_at: null,
     jwt_source: null,
     jwt_expires_at: null,
+    next_due_at: null,        // 下次应执行保活的时间戳(ms)，由随机间隔调度写入
+    last_interval_sec: null,  // 上一轮随机得到的间隔秒数
     updated_at: null,
   };
 }
