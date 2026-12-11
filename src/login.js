@@ -228,46 +228,86 @@ export class Login {
 
     const cbRes = await this.req(redirect, { method: 'GET', redirect: 'manual' });
     const jar = {};
-    this.collectCookies(cbRes, jar);
+    this.collectCookies(cbRes, jar, 'cb');
+    console.log(`[Login] 回跳首响: ${cbRes.status} location=${cbRes.headers.get('location') || '(none)'}`);
     if (!jar.operationToken) {
       const loc = cbRes.headers.get('location');
       if (cbRes.status >= 300 && cbRes.status < 400 && loc) {
         return { operationToken: await this.followRedirectForToken(loc, jar) };
       }
+      // 回跳响应体里可能直接带 token
+      const bodyTok = this.findTokenInText(await cbRes.text());
+      if (bodyTok) { this.log('已换取 operationToken（响应体）'); return { operationToken: bodyTok }; }
       throw new Error(`回跳未拿到 operationToken（状态 ${cbRes.status}）`);
     }
     this.log('已换取 operationToken');
     return { operationToken: jar.operationToken };
   }
 
-  collectCookies(res, jar) {
-    const cookies = typeof res.headers.getSetCookie === 'function' ? res.headers.getSetCookie() : [];
+  collectCookies(res, jar, tag = '') {
+    let cookies = [];
+    if (typeof res.headers.getSetCookie === 'function') {
+      try { cookies = res.headers.getSetCookie(); } catch { cookies = []; }
+    }
+    // Workers 兼容兜底：getSetCookie 缺失/为空时，从合并的 set-cookie 头按「逗号+键名」拆分
+    if (!cookies.length) {
+      const raw = res.headers.get('set-cookie');
+      if (raw) cookies = raw.split(/,(?=\s*[^;,=\s]+\s*=)/);
+    }
     for (const c of cookies) {
       const nv = c.split(';')[0];
       const i = nv.indexOf('=');
-      if (i > 0) jar[nv.slice(0, i).trim()] = nv.slice(i + 1);
+      if (i > 0) {
+        const k = nv.slice(0, i).trim();
+        jar[k] = nv.slice(i + 1);
+        console.log(`[Login] cookie${tag ? '[' + tag + ']' : ''}: ${k} (len ${jar[k].length})`);
+      }
     }
+  }
+
+  // 从任意文本里找 JWT 形态的 operationToken（三段式）
+  findTokenInText(text) {
+    if (!text) return null;
+    const m = text.match(/eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/);
+    return m ? m[0] : null;
   }
 
   async followRedirectForToken(startUrl, jar) {
     let current = startUrl;
     for (let hop = 0; hop < 10 && current; hop++) {
+      const cookieHeader = Object.entries(jar).map(([k, v]) => `${k}=${v}`).join('; ');
       const res = await fetch(current, {
         method: 'GET',
-        headers: { 'User-Agent': this.env.UA || 'Mozilla/5.0', Cookie: Object.entries(jar).map(([k, v]) => `${k}=${v}`).join('; ') },
+        headers: {
+          'User-Agent': this.UA,
+          Origin: 'https://www.teleai.com.cn',
+          Referer: REFERER,
+          ...(cookieHeader ? { Cookie: cookieHeader } : {}),
+        },
         redirect: 'manual',
         signal: AbortSignal.timeout(20000),
       });
-      this.collectCookies(res, jar);
+      console.log(`[Login] hop${hop + 1}: ${res.status} ${new URL(current).host}${new URL(current).pathname.slice(0, 60)}`);
+      this.collectCookies(res, jar, `hop${hop + 1}`);
       if (jar.operationToken) return jar.operationToken;
       const loc = res.headers.get('location');
+      // URL 参数里可能带 token
+      if (loc) {
+        const u = new URL(loc, current);
+        const t = u.searchParams.get('operationToken') || u.searchParams.get('token');
+        if (t) return t;
+      }
       if (res.status >= 300 && res.status < 400 && loc) { current = new URL(loc, current).toString(); continue; }
       const html = await res.text();
+      // 响应体里可能直接含 token（JSON 或页面内）
+      const bodyTok = this.findTokenInText(html);
+      if (bodyTok) return bodyTok;
       const m = html.match(/window\.location(?:\.href)?\s*=\s*['"]([^'"]+)['"]/) || html.match(/location\.replace\(\s*['"]([^'"]+)['"]\s*\)/);
       if (m) { current = new URL(m[1], current).toString(); continue; }
+      console.log(`[Login] hop${hop + 1} 响应体前120字: ${html.slice(0, 120).replace(/\s+/g, ' ')}`);
       break;
     }
-    throw new Error('跳转链未拿到 operationToken');
+    throw new Error('跳转链未拿到 operationToken（详见上方 hop 日志）');
   }
 
   API_RSA() { return this.API + '/upms/public/auth/getRsaPublicKey'; }
