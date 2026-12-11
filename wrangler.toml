@@ -8,9 +8,11 @@ compatibility_flags = ["nodejs_compat"]
 crons = ["* * * * *"]
 
 # 状态存储：JWT、保活状态快照、事件日志
+# 部署前必做：先 npx wrangler kv namespace create STATE，把输出的真实 id 替换下面的占位符。
+# 占位符原样部署会失败；GitHub Builds 会因此报错，属预期——替换后即正常。
 [[kv_namespaces]]
 binding = "STATE"
-id = "d09b2b6327d645aaa33493982a83122b"
+id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
 
 # 敏感凭证不要写进本文件，继续在 Cloudflare 界面 Secrets 配置：
 #   TA_ACCOUNT / TA_PASSWORD / TA_JWT / PANEL_PASSWORD
