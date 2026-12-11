@@ -77,6 +77,15 @@ npx wrangler trigger scheduled  # 另一个终端手动触发一轮（部分版�
 
 平台配好凭证后，正常日志应出现「保活正常（第 1 轮…）」。
 
+### 配置持久化（重要）
+
+凡是走 `wrangler deploy` 或 GitHub Builds 自动部署，Worker 的绑定和 `[vars]` **以 `wrangler.toml` 为准**，在 Cloudflare 界面 Settings 里手动加的 KV 绑定、普通变量、Cron 触发器会被覆盖或删除。
+
+- **KV 绑定**：必须把 `[[kv_namespaces]] binding = "STATE" id = "<你的 namespace ID>"` 写进 `wrangler.toml`。不要只在界面绑 `STATE`，下一次 wrangler 部署就会被清掉。
+- **普通变量**：`MGR_BASE` / `LOGIN_API` / `UA` / `STATUS_TEXT` 要改就改 `wrangler.toml`。
+- **Secrets**：`TA_ACCOUNT` / `TA_PASSWORD` / `TA_JWT` / `PANEL_PASSWORD` 不写进 `wrangler.toml`，放界面 Secrets 或 `wrangler secret put`，不会被部署覆盖。
+- **Dashboard Edit code**：只更新脚本内容，通常不会动绑定；但一旦走 GitHub/wrangler 部署，就会按 `wrangler.toml` 重置。不要混用两种配置方式。
+
 ## 本地开发
 
 ```bash
