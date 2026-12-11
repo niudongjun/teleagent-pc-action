@@ -81,9 +81,31 @@ export async function appendEvent(env, level, tag, message) {
     });
     if (list.length > MAX_EVENTS) list.length = MAX_EVENTS;
     await env.STATE.put(KEY_EVENTS, JSON.stringify(list));
-  } catch {
-    // 日志写入失败不影响保活主流程
+  } catch (e) {
+    // 日志写入失败不影响保活主流程，但要在 Workers 日志里留下原因
+    console.error('[store] appendEvent failed', e);
   }
+}
+
+export async function probeStore(env) {
+  const probe = { bound: !!env.STATE, snapshot_key: KEY_SNAP, events_key: KEY_EVENTS };
+  if (!env.STATE) return probe;
+  try {
+    const raw = await env.STATE.get(KEY_EVENTS, 'text');
+    probe.events_raw_len = raw ? raw.length : 0;
+    const arr = raw ? JSON.parse(raw) : [];
+    probe.events_count = Array.isArray(arr) ? arr.length : null;
+    probe.events_latest_ts = Array.isArray(arr) && arr[0] ? arr[0].ts : null;
+  } catch (e) {
+    probe.events_error = String(e.message);
+  }
+  try {
+    const raw = await env.STATE.get(KEY_SNAP, 'text');
+    probe.snapshot_raw_len = raw ? raw.length : 0;
+  } catch (e) {
+    probe.snapshot_error = String(e.message);
+  }
+  return probe;
 }
 
 export async function readEvents(env) {
