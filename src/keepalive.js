@@ -180,4 +180,4 @@ export async function runRound(env, jwt, snap) {
   return { patch, url };
 }
 
-export { STATUS_TEXT };
+export { STATUS_TEXT, headers as browserHeaders };
