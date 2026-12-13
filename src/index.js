@@ -4,6 +4,7 @@
 
 import Login from './login.js';
 import { runRound, resolveInstance, platformAction, serviceStatus, STATUS_TEXT } from './keepalive.js';
+import { claimDaily, refreshPoints } from './welfare.js';
 import {
   readSnapshot, writeSnapshot, defaultSnapshot,
   readJwt, writeJwt, clearJwt, jwtExpiry,
@@ -137,22 +138,145 @@ async function scheduleNext(env, snap) {
 }
 
 // Cron 每轮调用：未到排期则跳过；到点则执行并重排下一次。
+// 签到是独立闸门，不受保活排期/暂停影响。
 async function scheduledTick(env) {
   const snap = await readSnapshot(env);
+  let result;
   if (snap.enabled === false) {
     // 暂停态：仅刷新状态时间戳，不发请求、不重排（避免 keepaliveTick 再重复读写一次）
     snap.state = 'off';
     snap.last_run_at = new Date().toISOString();
     await writeSnapshot(env, snap);
-    return { skipped: true, reason: 'disabled' };
+    result = { skipped: true, reason: 'disabled' };
+  } else if (snap.next_due_at && Date.now() < snap.next_due_at) {
+    result = { skipped: true, reason: 'not_due', wait_sec: Math.ceil((snap.next_due_at - Date.now()) / 1000) };
+  } else {
+    result = await keepaliveTick(env);
+    await scheduleNext(env, await readSnapshot(env));
   }
+
+  // 签到独立执行；失败绝不能影响保活主流程
+  let checkin;
+  try {
+    checkin = await checkinTick(env, { manual: false });
+  } catch (e) {
+    console.error('[Checkin] 未捕获异常', e);
+    checkin = { ok: false, error: String(e.message).slice(0, 160) };
+  }
+  return { keepalive: result, checkin };
+}
+
+// ---------- 每日签到（福利社每日登录积分）----------
+// 平台按北京时间计「自然日」，所以日期换算固定用 UTC+8，不依赖 Worker 所在时区。
+const TZ_OFFSET_MS = 8 * 3600 * 1000;
+const MAX_CLAIM_RETRY = 5; // 每日最多失败重试次数，防止高频打接口
+
+const pad2 = (n) => String(n).padStart(2, '0');
+
+function todayStr(ts = Date.now()) {
+  const d = new Date(ts + TZ_OFFSET_MS);
+  return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`;
+}
+
+// 解析 CHECKIN_WINDOW="08:00-10:00" → [480, 600]（分钟）
+function parseWindow(str) {
+  const m = String(str || '08:00-10:00').match(/^(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})$/);
+  if (!m) return [480, 600];
+  const start = parseInt(m[1], 10) * 60 + parseInt(m[2], 10);
+  const end = parseInt(m[3], 10) * 60 + parseInt(m[4], 10);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return [480, 600];
+  return [start, end];
+}
+
+// 在时间窗内随机取一个时刻（避免每天固定同一秒签到，特征太明显）
+function computeNextClaimAt(env, now = Date.now()) {
+  const [start, end] = parseWindow(env.CHECKIN_WINDOW);
+  const d = new Date(now + TZ_OFFSET_MS);
+  const dayStartUtc = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) - TZ_OFFSET_MS; // 北京时间当日 00:00
+  const offsetMin = start + Math.floor(Math.random() * (end - start));
+  let at = dayStartUtc + offsetMin * 60000;
+  if (at <= now) at += 24 * 3600 * 1000; // 今天的窗口已过 → 排到明天
+  return at;
+}
+
+async function checkinTick(env, { manual = false } = {}) {
+  const enabled = env.CHECKIN_ENABLED !== '0';
+  if (!enabled && !manual) return { skipped: true, reason: 'disabled' };
+
+  const snap = await readSnapshot(env);
   const now = Date.now();
-  if (snap.next_due_at && now < snap.next_due_at) {
-    return { skipped: true, reason: 'not_due', wait_sec: Math.ceil((snap.next_due_at - now) / 1000) };
+  const today = todayStr(now);
+
+  // 跨天清零失败计数
+  if (snap.claim_attempt_date !== today) {
+    snap.claim_attempt_date = today;
+    snap.claim_fail_count = 0;
   }
-  const result = await keepaliveTick(env);
-  await scheduleNext(env, await readSnapshot(env));
-  return result;
+
+  if (!manual) {
+    if (snap.last_claim_date === today) return { skipped: true, reason: 'already_claimed_today' };
+    if (snap.next_claim_at && now < snap.next_claim_at) {
+      return { skipped: true, reason: 'not_due', wait_sec: Math.ceil((snap.next_claim_at - now) / 1000) };
+    }
+    if ((snap.claim_fail_count || 0) >= MAX_CLAIM_RETRY) {
+      return { skipped: true, reason: 'retry_exhausted' };
+    }
+  }
+
+  const cred = await obtainJwt(env, snap, false, manual);
+  if (!cred.jwt) {
+    snap.last_claim_status = 'failed';
+    snap.last_claim_error = cred.error || '无凭证';
+    snap.claim_fail_count = (snap.claim_fail_count || 0) + 1;
+    snap.next_claim_at = now + (20 + Math.floor(Math.random() * 41)) * 60000; // 20~60 分钟后重试
+    await writeSnapshot(env, snap);
+    if (manual) return { ok: false, error: snap.last_claim_error };
+    return { ok: false, error: snap.last_claim_error, retry_in_min: Math.round((snap.next_claim_at - now) / 60000) };
+  }
+
+  try {
+    const r = await claimDaily(env, cred.jwt);
+    Object.assign(snap, {
+      last_claim_date: today,
+      last_claim_at: new Date(now).toISOString(),
+      last_claim_status: r.status,
+      last_claim_error: null,
+      claim_fail_count: 0,
+      points_balance: r.balance ?? snap.points_balance ?? null,
+      points_plan: r.plan ?? snap.points_plan ?? null,
+      points_updated_at: new Date(now).toISOString(),
+      next_claim_at: computeNextClaimAt(env, now),
+    });
+    await writeSnapshot(env, snap);
+    await logLine(env, 'Checkin', `${r.status === 'claimed' ? '签到成功' : '今日已签过'}${r.balance != null ? '，积分余额 ' + r.balance : ''}${r.plan ? '（' + r.plan + '）' : ''}`);
+    return { ok: true, ...r, next_claim_at: snap.next_claim_at };
+  } catch (e) {
+    snap.last_claim_status = 'failed';
+    snap.last_claim_error = String(e.message).slice(0, 200);
+    snap.claim_fail_count = (snap.claim_fail_count || 0) + 1;
+    snap.next_claim_at = now + (20 + Math.floor(Math.random() * 41)) * 60000;
+    // 会话被平台拒绝 → 清掉 KV 里的 JWT，下轮强制重登
+    if (e.message === 'AUTH_EXPIRED') {
+      await clearJwt(env).catch(() => {});
+      snap.last_claim_error = '会话失效(401)，已清除 JWT，下轮自动重登';
+    }
+    await writeSnapshot(env, snap);
+    await appendEvent(env, 'warn', 'Checkin', `签到失败（第 ${snap.claim_fail_count} 次）: ${snap.last_claim_error}`);
+    return { ok: false, error: snap.last_claim_error, retry_in_min: Math.round((snap.next_claim_at - now) / 60000) };
+  }
+}
+
+// 只刷新积分余额（不签到），供面板手动查看
+async function pointsRefresh(env) {
+  const snap = await readSnapshot(env);
+  const cred = await obtainJwt(env, snap, false, true);
+  if (!cred.jwt) throw new Error(cred.error || '无凭证');
+  const p = await refreshPoints(env, cred.jwt);
+  snap.points_balance = p.balance;
+  snap.points_plan = p.plan;
+  snap.points_updated_at = new Date().toISOString();
+  await writeSnapshot(env, snap);
+  return p;
 }
 
 // ---------- Scheduled handler ----------
@@ -200,6 +324,20 @@ export default {
           auth_fail_count: snap.auth_fail_count || 0,
           next_auth_retry_at: snap.next_auth_retry_at,
         },
+        checkin: {
+          enabled: env.CHECKIN_ENABLED !== '0',
+          window: env.CHECKIN_WINDOW || '08:00-10:00',
+          today: todayStr(),
+          points_balance: snap.points_balance ?? null,
+          points_plan: snap.points_plan ?? null,
+          points_updated_at: snap.points_updated_at,
+          last_claim_date: snap.last_claim_date,
+          last_claim_at: snap.last_claim_at,
+          last_claim_status: snap.last_claim_status,
+          last_claim_error: snap.last_claim_error,
+          claim_fail_count: snap.claim_fail_count || 0,
+          next_claim_at: snap.next_claim_at,
+        },
         events: events.slice(0, 40),
         events_count: events.length,
         debug: await probeStore(env),
@@ -233,6 +371,23 @@ export default {
         await scheduleNext(env, await readSnapshot(env)); // 手动执行后同样重排，避免与 Cron 撞车
       })().catch((e) => console.error('[tick]', e)));
       return json({ ok: true, queued: true, note: '已后台触发，请稍后查看状态与日志' });
+    }
+    if (path === '/api/checkin' && request.method === 'POST') {
+      if (needAuth && !authOk) return json({ error: 'unauthorized' }, 401);
+      if (!env.ALLOW_MANUAL_TICK) return json({ error: '手动签到未开启（设 ALLOW_MANUAL_TICK=1）' }, 403);
+      // 领取链路可能触发登录，较慢，放后台执行避免超时返回 HTML 错误页
+      ctx.waitUntil(checkinTick(env, { manual: true }).catch((e) => console.error('[checkin]', e)));
+      return json({ ok: true, queued: true, note: '已后台触发签到，请稍后查看状态与日志' });
+    }
+    if (path === '/api/points' && request.method === 'POST') {
+      if (needAuth && !authOk) return json({ error: 'unauthorized' }, 401);
+      if (!env.ALLOW_MANUAL_TICK) return json({ error: '未开启（设 ALLOW_MANUAL_TICK=1）' }, 403);
+      try {
+        const p = await pointsRefresh(env);
+        return json({ ok: true, ...p });
+      } catch (e) {
+        return json({ ok: false, error: String(e.message).slice(0, 200) }, 500);
+      }
     }
     if (path === '/api/open' && request.method === 'POST') {
       if (needAuth && !authOk) return json({ error: 'unauthorized' }, 401);
@@ -345,11 +500,13 @@ button{font:inherit;padding:6px 14px;border:1px solid #8886;border-radius:8px;ba
 code{font-size:12px;word-break:break-all}.muted{opacity:.65}
 </style></head><body>
 <h1>TeleAgent 保活 · Cloudflare Workers</h1>
-<p class="muted">Cron 每分钟巡检，按随机间隔（默认 1~4 分钟）发一轮保活：instance/list → 心跳 → 换票；关机自动下发开机。随机间隔可规避平台固定频率审计。状态每 15 秒刷新。</p>
+<p class="muted">Cron 每分钟巡检，按随机间隔（默认 1~4 分钟）发一轮保活：instance/list → 心跳 → 换票；关机自动下发开机。随机间隔可规避平台固定频率审计。每日在时间窗内随机时刻自动签到领积分。状态每 15 秒刷新。</p>
 <div class="card" id="status">加载中…</div>
 <h2>操作</h2>
 <div id="actions">
 <button onclick="act('/api/tick','POST')">立即保活一轮</button>
+<button onclick="act('/api/checkin','POST')">立即签到</button>
+<button onclick="act('/api/points','POST')">刷新积分</button>
 <button onclick="act('/api/power','POST',{action:'restart'})">重启云电脑</button>
 <button onclick="toggle()">暂停/恢复保活</button>
 <button onclick="act('/api/debug?write=1','GET')">KV诊断</button>
@@ -361,7 +518,7 @@ code{font-size:12px;word-break:break-all}.muted{opacity:.65}
 <script>
 const stateText=${JSON.stringify(STATUS_TEXT)};
 async function jsonFetch(path,opt){const r=await fetch(path,opt);if(r.status===401){location.reload();throw new Error('需要登录')}const txt=await r.text();let d;try{d=JSON.parse(txt)}catch(e){throw new Error('响应非JSON(HTTP '+r.status+'): '+txt.slice(0,200))}if(!r.ok&&d&&!d.error)d.error='HTTP '+r.status;return d}
-async function load(){try{const d=await jsonFetch('/api/status');const k=d.keepalive||{};
+async function load(){try{const d=await jsonFetch('/api/status');const k=d.keepalive||{};const c=d.checkin||{};
 const badge='<span class="badge '+esc(k.state||'off')+'">'+esc(k.state||'-')+'</span>';
 document.getElementById('status').innerHTML='<div class="kv">'+
  row('运行状态',badge)+row('实例 ID',esc(k.instance_id))+row('实例状态',esc(k.instance_status_text||k.instance_status||'-'))+
@@ -373,7 +530,15 @@ document.getElementById('status').innerHTML='<div class="kv">'+
  row('间隔范围',esc((k.interval_range||[]).join('~'))+' 秒')+
  row('JWT 来源',esc(k.jwt_source))+row('JWT 到期',k.jwt_expires_at?new Date(k.jwt_expires_at).toLocaleString():'-')+
  (k.auth_fail_count?row('登录退避','连续失败 '+esc(k.auth_fail_count)+' 次，约 '+(k.next_auth_retry_at?Math.max(0,Math.ceil((k.next_auth_retry_at-Date.now())/1000)):0)+'s 后重试'):'')+
- row('上次错误',esc(k.last_error||'-'))+'</div>';
+ row('上次错误',esc(k.last_error||'-'))+'</div>'+
+'<div class="kv" style="margin-top:12px">'+
+ row('签到',c.enabled?((c.last_claim_date===c.today)?('今日已签（'+esc(c.last_claim_status||'-')+'）'):'今日未签'):'已关闭')+
+ row('积分余额',c.points_balance!=null?esc(c.points_balance)+(c.points_plan?'（'+esc(c.points_plan)+'）':''):'-')+
+ row('上次签到',c.last_claim_at?new Date(c.last_claim_at).toLocaleString():'-')+
+ row('下次签到',c.next_claim_at?new Date(c.next_claim_at).toLocaleString():'-')+
+ row('签到时间窗',esc(c.window||'-')+'（北京时间）')+
+ (c.last_claim_error?row('签到错误',esc(c.last_claim_error)):'')+
+'</div>';
 const tb=document.querySelector('#events tbody');tb.innerHTML='';
 const evs=d.events||[];const dbg=d.debug||{};
 evs.forEach(e=>{const tr=document.createElement('tr');tr.innerHTML='<td>'+new Date(e.ts).toLocaleString()+'</td><td>'+esc(e.tag)+'</td><td class="lvl-'+esc(e.level)+'">'+esc(e.message)+'</td>';tb.appendChild(tr)});
