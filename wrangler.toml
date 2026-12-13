@@ -20,6 +20,8 @@ id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
 # 变量（非敏感；原先在界面设过的值会被部署覆盖，所以写在这里）
 [vars]
 MGR_BASE = "https://agent.teleai.com.cn/teleagent-manager/v1"
+# 签到/积分接口基址（与保活不是同一套，勿混用）
+SAPI_BASE = "https://agent.teleai.com.cn/superCowork/sapi"
 LOGIN_API = "https://www.teleai.com.cn/teleai-api"
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/137.0.0.0 Safari/537.36"
 STATUS_TEXT = "100=运行中,4=运行中,3=已关机,5=排队中"
@@ -29,3 +31,9 @@ ALLOW_POWER = "1"         # 重启云电脑按钮；不想开放改为 "0"
 # 默认 60~240 秒 = 1~4 分钟随机；要 1~5 分钟改 KEEPALIVE_MAX_SEC="300"。
 KEEPALIVE_MIN_SEC = "60"
 KEEPALIVE_MAX_SEC = "240"
+
+# —— 每日签到（福利社每日登录积分）——
+# CHECKIN_ENABLED="0" 可关闭自动签到（手动按钮仍可用，需 ALLOW_MANUAL_TICK=1）
+CHECKIN_ENABLED = "1"
+# 每天在这个时间窗内随机挑一个时刻签到（北京时间 UTC+8），避免每天固定同一秒
+CHECKIN_WINDOW = "08:00-10:00"
