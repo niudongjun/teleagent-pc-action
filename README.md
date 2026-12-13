@@ -90,6 +90,24 @@ npx wrangler trigger scheduled  # 另一个终端手动触发一轮（部分版�
 
 平台配好凭证后，正常日志应出现「保活正常（第 1 轮…）」。
 
+### 构建报错排查：package-lock.json 必须与 package.json 同步
+
+Cloudflare Builds 检测到仓库里有 `package-lock.json` 时会执行 `npm ci`，而 `npm ci` 要求两者**完全同步**，否则直接失败：
+
+```text
+npm error `npm ci` can only install packages when your package.json and package-lock.json are in sync.
+npm error Invalid: lock file's esbuild@0.28.2 does not satisfy esbuild@0.25.12
+```
+
+只要改过 `package.json` 的依赖，就必须重新生成 lock 并一起提交：
+
+```bash
+npm install --package-lock-only   # 只更新 lock，不动 node_modules
+npm ci --dry-run                  # 本地预检，能过再推
+```
+
+> 不想维护 lock，也可以把 `package-lock.json` 从仓库删除（并加进 `.gitignore`），Cloudflare 会改用 `npm install`。代价是依赖版本不再锁定，wrangler 升级可能引入非预期变化。
+
 ### 配置持久化（重要）
 
 凡是走 `wrangler deploy` 或 GitHub Builds 自动部署，Worker 的绑定和 `[vars]` **以 `wrangler.toml` 为准**，在 Cloudflare 界面 Settings 里手动加的 KV 绑定、普通变量、Cron 触发器会被覆盖或删除。
