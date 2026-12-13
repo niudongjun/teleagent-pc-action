@@ -942,6 +942,84 @@ async function runRound(env, jwt, snap) {
 }
 __name(runRound, "runRound");
 
+// src/welfare.js
+var SAPI_DEFAULT = "https://agent.teleai.com.cn/superCowork/sapi";
+async function sapi(env, jwt, path) {
+  const base = String(env.SAPI_BASE || SAPI_DEFAULT).replace(/\/+$/, "");
+  const res = await fetch(base + path, {
+    method: "GET",
+    headers: headers(jwt, env, false),
+    // GET 不带 Content-Type
+    signal: AbortSignal.timeout(2e4)
+  });
+  if (res.status === 401) throw new Error("AUTH_EXPIRED");
+  if (res.status !== 200) throw new Error(`HTTP ${res.status}`);
+  let j;
+  try {
+    j = await res.json();
+  } catch {
+    throw new Error("\u54CD\u5E94\u975E JSON");
+  }
+  return j;
+}
+__name(sapi, "sapi");
+async function fetchDayTask(env, jwt) {
+  return sapi(env, jwt, "/user/portal/companyStore/v3/checkDayTask?theme=light");
+}
+__name(fetchDayTask, "fetchDayTask");
+async function claimDailyLogin(env, jwt) {
+  return sapi(env, jwt, "/user/portal/companyStore/checkTask?type=daily_login");
+}
+__name(claimDailyLogin, "claimDailyLogin");
+async function fetchUserCenter(env, jwt) {
+  return sapi(env, jwt, "/user/portal/companyStore/userCenter");
+}
+__name(fetchUserCenter, "fetchUserCenter");
+function findDailyActivity(dt) {
+  const list = dt && dt.data && dt.data.activity_data || [];
+  if (!Array.isArray(list)) return null;
+  return list.find((a) => String(a && a.jump_url || "").includes("checkTask")) || null;
+}
+__name(findDailyActivity, "findDailyActivity");
+function pointsOf(uc) {
+  const d = uc && uc.data || {};
+  return {
+    balance: d.current_points_balance ?? null,
+    plan: d.plan_display_name || null
+  };
+}
+__name(pointsOf, "pointsOf");
+async function refreshPoints(env, jwt) {
+  const uc = await fetchUserCenter(env, jwt);
+  return { ok: true, ...pointsOf(uc) };
+}
+__name(refreshPoints, "refreshPoints");
+async function claimDaily(env, jwt) {
+  let act = null;
+  try {
+    act = findDailyActivity(await fetchDayTask(env, jwt));
+  } catch (e) {
+    if (e.message === "AUTH_EXPIRED") throw e;
+  }
+  if (act && act.action_status === "completed") {
+    const uc = await fetchUserCenter(env, jwt).catch(() => null);
+    return { status: "already_claimed", ...pointsOf(uc), detail: null };
+  }
+  const r = await claimDailyLogin(env, jwt);
+  const ok = r && (r.code === 200 || r.code === 0);
+  if (ok) {
+    const uc = await fetchUserCenter(env, jwt).catch(() => null);
+    return { status: "claimed", ...pointsOf(uc), detail: r.data || null };
+  }
+  const act2 = findDailyActivity(await fetchDayTask(env, jwt).catch(() => null));
+  if (act2 && act2.action_status === "completed") {
+    const uc = await fetchUserCenter(env, jwt).catch(() => null);
+    return { status: "already_claimed", ...pointsOf(uc), detail: null };
+  }
+  throw new Error("\u9886\u53D6\u63A5\u53E3\u8FD4\u56DE\u975E\u6210\u529F\uFF08" + JSON.stringify(r).slice(0, 160) + "\uFF09");
+}
+__name(claimDaily, "claimDaily");
+
 // src/store.js
 var KEY_SNAP = "state:snapshot";
 var KEY_JWT = "state:jwt";
@@ -984,6 +1062,27 @@ function defaultSnapshot() {
     // 自动登录连续失败次数（用于指数退避）
     next_auth_retry_at: null,
     // 下次允许自动登录的时间戳(ms)，退避期内不再尝试
+    // —— 每日签到（福利社每日登录积分）——
+    points_balance: null,
+    // 积分余额
+    points_plan: null,
+    // 套餐名
+    points_updated_at: null,
+    // 余额刷新时间
+    last_claim_date: null,
+    // 最近一次成功签到的自然日（北京时间 YYYY-MM-DD）
+    last_claim_at: null,
+    // 最近一次成功签到时间（ISO）
+    last_claim_status: null,
+    // claimed / already_claimed / failed
+    last_claim_error: null,
+    // 最近一次签到失败原因
+    claim_attempt_date: null,
+    // 失败计数所属自然日（跨天自动清零）
+    claim_fail_count: 0,
+    // 当日签到连续失败次数
+    next_claim_at: null,
+    // 下次应签到的时间戳(ms)
     updated_at: null
   };
 }
@@ -1170,21 +1269,128 @@ async function scheduleNext(env, snap) {
 __name(scheduleNext, "scheduleNext");
 async function scheduledTick(env) {
   const snap = await readSnapshot(env);
+  let result;
   if (snap.enabled === false) {
     snap.state = "off";
     snap.last_run_at = (/* @__PURE__ */ new Date()).toISOString();
     await writeSnapshot(env, snap);
-    return { skipped: true, reason: "disabled" };
+    result = { skipped: true, reason: "disabled" };
+  } else if (snap.next_due_at && Date.now() < snap.next_due_at) {
+    result = { skipped: true, reason: "not_due", wait_sec: Math.ceil((snap.next_due_at - Date.now()) / 1e3) };
+  } else {
+    result = await keepaliveTick(env);
+    await scheduleNext(env, await readSnapshot(env));
   }
-  const now = Date.now();
-  if (snap.next_due_at && now < snap.next_due_at) {
-    return { skipped: true, reason: "not_due", wait_sec: Math.ceil((snap.next_due_at - now) / 1e3) };
+  let checkin;
+  try {
+    checkin = await checkinTick(env, { manual: false });
+  } catch (e) {
+    console.error("[Checkin] \u672A\u6355\u83B7\u5F02\u5E38", e);
+    checkin = { ok: false, error: String(e.message).slice(0, 160) };
   }
-  const result = await keepaliveTick(env);
-  await scheduleNext(env, await readSnapshot(env));
-  return result;
+  return { keepalive: result, checkin };
 }
 __name(scheduledTick, "scheduledTick");
+var TZ_OFFSET_MS = 8 * 3600 * 1e3;
+var MAX_CLAIM_RETRY = 5;
+var pad2 = /* @__PURE__ */ __name((n) => String(n).padStart(2, "0"), "pad2");
+function todayStr(ts = Date.now()) {
+  const d = new Date(ts + TZ_OFFSET_MS);
+  return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`;
+}
+__name(todayStr, "todayStr");
+function parseWindow(str) {
+  const m = String(str || "08:00-10:00").match(/^(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})$/);
+  if (!m) return [480, 600];
+  const start = parseInt(m[1], 10) * 60 + parseInt(m[2], 10);
+  const end = parseInt(m[3], 10) * 60 + parseInt(m[4], 10);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return [480, 600];
+  return [start, end];
+}
+__name(parseWindow, "parseWindow");
+function computeNextClaimAt(env, now = Date.now()) {
+  const [start, end] = parseWindow(env.CHECKIN_WINDOW);
+  const d = new Date(now + TZ_OFFSET_MS);
+  const dayStartUtc = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) - TZ_OFFSET_MS;
+  const offsetMin = start + Math.floor(Math.random() * (end - start));
+  let at = dayStartUtc + offsetMin * 6e4;
+  if (at <= now) at += 24 * 3600 * 1e3;
+  return at;
+}
+__name(computeNextClaimAt, "computeNextClaimAt");
+async function checkinTick(env, { manual = false } = {}) {
+  const enabled = env.CHECKIN_ENABLED !== "0";
+  if (!enabled && !manual) return { skipped: true, reason: "disabled" };
+  const snap = await readSnapshot(env);
+  const now = Date.now();
+  const today = todayStr(now);
+  if (snap.claim_attempt_date !== today) {
+    snap.claim_attempt_date = today;
+    snap.claim_fail_count = 0;
+  }
+  if (!manual) {
+    if (snap.last_claim_date === today) return { skipped: true, reason: "already_claimed_today" };
+    if (snap.next_claim_at && now < snap.next_claim_at) {
+      return { skipped: true, reason: "not_due", wait_sec: Math.ceil((snap.next_claim_at - now) / 1e3) };
+    }
+    if ((snap.claim_fail_count || 0) >= MAX_CLAIM_RETRY) {
+      return { skipped: true, reason: "retry_exhausted" };
+    }
+  }
+  const cred = await obtainJwt(env, snap, false, manual);
+  if (!cred.jwt) {
+    snap.last_claim_status = "failed";
+    snap.last_claim_error = cred.error || "\u65E0\u51ED\u8BC1";
+    snap.claim_fail_count = (snap.claim_fail_count || 0) + 1;
+    snap.next_claim_at = now + (20 + Math.floor(Math.random() * 41)) * 6e4;
+    await writeSnapshot(env, snap);
+    if (manual) return { ok: false, error: snap.last_claim_error };
+    return { ok: false, error: snap.last_claim_error, retry_in_min: Math.round((snap.next_claim_at - now) / 6e4) };
+  }
+  try {
+    const r = await claimDaily(env, cred.jwt);
+    Object.assign(snap, {
+      last_claim_date: today,
+      last_claim_at: new Date(now).toISOString(),
+      last_claim_status: r.status,
+      last_claim_error: null,
+      claim_fail_count: 0,
+      points_balance: r.balance ?? snap.points_balance ?? null,
+      points_plan: r.plan ?? snap.points_plan ?? null,
+      points_updated_at: new Date(now).toISOString(),
+      next_claim_at: computeNextClaimAt(env, now)
+    });
+    await writeSnapshot(env, snap);
+    await logLine(env, "Checkin", `${r.status === "claimed" ? "\u7B7E\u5230\u6210\u529F" : "\u4ECA\u65E5\u5DF2\u7B7E\u8FC7"}${r.balance != null ? "\uFF0C\u79EF\u5206\u4F59\u989D " + r.balance : ""}${r.plan ? "\uFF08" + r.plan + "\uFF09" : ""}`);
+    return { ok: true, ...r, next_claim_at: snap.next_claim_at };
+  } catch (e) {
+    snap.last_claim_status = "failed";
+    snap.last_claim_error = String(e.message).slice(0, 200);
+    snap.claim_fail_count = (snap.claim_fail_count || 0) + 1;
+    snap.next_claim_at = now + (20 + Math.floor(Math.random() * 41)) * 6e4;
+    if (e.message === "AUTH_EXPIRED") {
+      await clearJwt(env).catch(() => {
+      });
+      snap.last_claim_error = "\u4F1A\u8BDD\u5931\u6548(401)\uFF0C\u5DF2\u6E05\u9664 JWT\uFF0C\u4E0B\u8F6E\u81EA\u52A8\u91CD\u767B";
+    }
+    await writeSnapshot(env, snap);
+    await appendEvent(env, "warn", "Checkin", `\u7B7E\u5230\u5931\u8D25\uFF08\u7B2C ${snap.claim_fail_count} \u6B21\uFF09: ${snap.last_claim_error}`);
+    return { ok: false, error: snap.last_claim_error, retry_in_min: Math.round((snap.next_claim_at - now) / 6e4) };
+  }
+}
+__name(checkinTick, "checkinTick");
+async function pointsRefresh(env) {
+  const snap = await readSnapshot(env);
+  const cred = await obtainJwt(env, snap, false, true);
+  if (!cred.jwt) throw new Error(cred.error || "\u65E0\u51ED\u8BC1");
+  const p = await refreshPoints(env, cred.jwt);
+  snap.points_balance = p.balance;
+  snap.points_plan = p.plan;
+  snap.points_updated_at = (/* @__PURE__ */ new Date()).toISOString();
+  await writeSnapshot(env, snap);
+  return p;
+}
+__name(pointsRefresh, "pointsRefresh");
 var index_default = {
   async scheduled(controller, env, ctx) {
     ctx.waitUntil(
@@ -1228,6 +1434,20 @@ var index_default = {
           auth_fail_count: snap.auth_fail_count || 0,
           next_auth_retry_at: snap.next_auth_retry_at
         },
+        checkin: {
+          enabled: env.CHECKIN_ENABLED !== "0",
+          window: env.CHECKIN_WINDOW || "08:00-10:00",
+          today: todayStr(),
+          points_balance: snap.points_balance ?? null,
+          points_plan: snap.points_plan ?? null,
+          points_updated_at: snap.points_updated_at,
+          last_claim_date: snap.last_claim_date,
+          last_claim_at: snap.last_claim_at,
+          last_claim_status: snap.last_claim_status,
+          last_claim_error: snap.last_claim_error,
+          claim_fail_count: snap.claim_fail_count || 0,
+          next_claim_at: snap.next_claim_at
+        },
         events: events.slice(0, 40),
         events_count: events.length,
         debug: await probeStore(env)
@@ -1260,6 +1480,22 @@ var index_default = {
         await scheduleNext(env, await readSnapshot(env));
       })().catch((e) => console.error("[tick]", e)));
       return json({ ok: true, queued: true, note: "\u5DF2\u540E\u53F0\u89E6\u53D1\uFF0C\u8BF7\u7A0D\u540E\u67E5\u770B\u72B6\u6001\u4E0E\u65E5\u5FD7" });
+    }
+    if (path === "/api/checkin" && request.method === "POST") {
+      if (needAuth && !authOk) return json({ error: "unauthorized" }, 401);
+      if (!env.ALLOW_MANUAL_TICK) return json({ error: "\u624B\u52A8\u7B7E\u5230\u672A\u5F00\u542F\uFF08\u8BBE ALLOW_MANUAL_TICK=1\uFF09" }, 403);
+      ctx.waitUntil(checkinTick(env, { manual: true }).catch((e) => console.error("[checkin]", e)));
+      return json({ ok: true, queued: true, note: "\u5DF2\u540E\u53F0\u89E6\u53D1\u7B7E\u5230\uFF0C\u8BF7\u7A0D\u540E\u67E5\u770B\u72B6\u6001\u4E0E\u65E5\u5FD7" });
+    }
+    if (path === "/api/points" && request.method === "POST") {
+      if (needAuth && !authOk) return json({ error: "unauthorized" }, 401);
+      if (!env.ALLOW_MANUAL_TICK) return json({ error: "\u672A\u5F00\u542F\uFF08\u8BBE ALLOW_MANUAL_TICK=1\uFF09" }, 403);
+      try {
+        const p = await pointsRefresh(env);
+        return json({ ok: true, ...p });
+      } catch (e) {
+        return json({ ok: false, error: String(e.message).slice(0, 200) }, 500);
+      }
     }
     if (path === "/api/open" && request.method === "POST") {
       if (needAuth && !authOk) return json({ error: "unauthorized" }, 401);
@@ -1375,11 +1611,13 @@ button{font:inherit;padding:6px 14px;border:1px solid #8886;border-radius:8px;ba
 code{font-size:12px;word-break:break-all}.muted{opacity:.65}
 </style></head><body>
 <h1>TeleAgent \u4FDD\u6D3B \xB7 Cloudflare Workers</h1>
-<p class="muted">Cron \u6BCF\u5206\u949F\u5DE1\u68C0\uFF0C\u6309\u968F\u673A\u95F4\u9694\uFF08\u9ED8\u8BA4 1~4 \u5206\u949F\uFF09\u53D1\u4E00\u8F6E\u4FDD\u6D3B\uFF1Ainstance/list \u2192 \u5FC3\u8DF3 \u2192 \u6362\u7968\uFF1B\u5173\u673A\u81EA\u52A8\u4E0B\u53D1\u5F00\u673A\u3002\u968F\u673A\u95F4\u9694\u53EF\u89C4\u907F\u5E73\u53F0\u56FA\u5B9A\u9891\u7387\u5BA1\u8BA1\u3002\u72B6\u6001\u6BCF 15 \u79D2\u5237\u65B0\u3002</p>
+<p class="muted">Cron \u6BCF\u5206\u949F\u5DE1\u68C0\uFF0C\u6309\u968F\u673A\u95F4\u9694\uFF08\u9ED8\u8BA4 1~4 \u5206\u949F\uFF09\u53D1\u4E00\u8F6E\u4FDD\u6D3B\uFF1Ainstance/list \u2192 \u5FC3\u8DF3 \u2192 \u6362\u7968\uFF1B\u5173\u673A\u81EA\u52A8\u4E0B\u53D1\u5F00\u673A\u3002\u968F\u673A\u95F4\u9694\u53EF\u89C4\u907F\u5E73\u53F0\u56FA\u5B9A\u9891\u7387\u5BA1\u8BA1\u3002\u6BCF\u65E5\u5728\u65F6\u95F4\u7A97\u5185\u968F\u673A\u65F6\u523B\u81EA\u52A8\u7B7E\u5230\u9886\u79EF\u5206\u3002\u72B6\u6001\u6BCF 15 \u79D2\u5237\u65B0\u3002</p>
 <div class="card" id="status">\u52A0\u8F7D\u4E2D\u2026</div>
 <h2>\u64CD\u4F5C</h2>
 <div id="actions">
 <button onclick="act('/api/tick','POST')">\u7ACB\u5373\u4FDD\u6D3B\u4E00\u8F6E</button>
+<button onclick="act('/api/checkin','POST')">\u7ACB\u5373\u7B7E\u5230</button>
+<button onclick="act('/api/points','POST')">\u5237\u65B0\u79EF\u5206</button>
 <button onclick="act('/api/power','POST',{action:'restart'})">\u91CD\u542F\u4E91\u7535\u8111</button>
 <button onclick="toggle()">\u6682\u505C/\u6062\u590D\u4FDD\u6D3B</button>
 <button onclick="act('/api/debug?write=1','GET')">KV\u8BCA\u65AD</button>
@@ -1391,7 +1629,7 @@ code{font-size:12px;word-break:break-all}.muted{opacity:.65}
 <script>
 const stateText=${JSON.stringify(STATUS_TEXT)};
 async function jsonFetch(path,opt){const r=await fetch(path,opt);if(r.status===401){location.reload();throw new Error('\u9700\u8981\u767B\u5F55')}const txt=await r.text();let d;try{d=JSON.parse(txt)}catch(e){throw new Error('\u54CD\u5E94\u975EJSON(HTTP '+r.status+'): '+txt.slice(0,200))}if(!r.ok&&d&&!d.error)d.error='HTTP '+r.status;return d}
-async function load(){try{const d=await jsonFetch('/api/status');const k=d.keepalive||{};
+async function load(){try{const d=await jsonFetch('/api/status');const k=d.keepalive||{};const c=d.checkin||{};
 const badge='<span class="badge '+esc(k.state||'off')+'">'+esc(k.state||'-')+'</span>';
 document.getElementById('status').innerHTML='<div class="kv">'+
  row('\u8FD0\u884C\u72B6\u6001',badge)+row('\u5B9E\u4F8B ID',esc(k.instance_id))+row('\u5B9E\u4F8B\u72B6\u6001',esc(k.instance_status_text||k.instance_status||'-'))+
@@ -1403,7 +1641,15 @@ document.getElementById('status').innerHTML='<div class="kv">'+
  row('\u95F4\u9694\u8303\u56F4',esc((k.interval_range||[]).join('~'))+' \u79D2')+
  row('JWT \u6765\u6E90',esc(k.jwt_source))+row('JWT \u5230\u671F',k.jwt_expires_at?new Date(k.jwt_expires_at).toLocaleString():'-')+
  (k.auth_fail_count?row('\u767B\u5F55\u9000\u907F','\u8FDE\u7EED\u5931\u8D25 '+esc(k.auth_fail_count)+' \u6B21\uFF0C\u7EA6 '+(k.next_auth_retry_at?Math.max(0,Math.ceil((k.next_auth_retry_at-Date.now())/1000)):0)+'s \u540E\u91CD\u8BD5'):'')+
- row('\u4E0A\u6B21\u9519\u8BEF',esc(k.last_error||'-'))+'</div>';
+ row('\u4E0A\u6B21\u9519\u8BEF',esc(k.last_error||'-'))+'</div>'+
+'<div class="kv" style="margin-top:12px">'+
+ row('\u7B7E\u5230',c.enabled?((c.last_claim_date===c.today)?('\u4ECA\u65E5\u5DF2\u7B7E\uFF08'+esc(c.last_claim_status||'-')+'\uFF09'):'\u4ECA\u65E5\u672A\u7B7E'):'\u5DF2\u5173\u95ED')+
+ row('\u79EF\u5206\u4F59\u989D',c.points_balance!=null?esc(c.points_balance)+(c.points_plan?'\uFF08'+esc(c.points_plan)+'\uFF09':''):'-')+
+ row('\u4E0A\u6B21\u7B7E\u5230',c.last_claim_at?new Date(c.last_claim_at).toLocaleString():'-')+
+ row('\u4E0B\u6B21\u7B7E\u5230',c.next_claim_at?new Date(c.next_claim_at).toLocaleString():'-')+
+ row('\u7B7E\u5230\u65F6\u95F4\u7A97',esc(c.window||'-')+'\uFF08\u5317\u4EAC\u65F6\u95F4\uFF09')+
+ (c.last_claim_error?row('\u7B7E\u5230\u9519\u8BEF',esc(c.last_claim_error)):'')+
+'</div>';
 const tb=document.querySelector('#events tbody');tb.innerHTML='';
 const evs=d.events||[];const dbg=d.debug||{};
 evs.forEach(e=>{const tr=document.createElement('tr');tr.innerHTML='<td>'+new Date(e.ts).toLocaleString()+'</td><td>'+esc(e.tag)+'</td><td class="lvl-'+esc(e.level)+'">'+esc(e.message)+'</td>';tb.appendChild(tr)});
