@@ -23,8 +23,8 @@
 | 关机自动拉起 `instance/start` | ✅（阻塞等待 90s 复验） | ✅（下轮 list 复验，规避单轮时限） |
 | 凭证 | 网页登录，密码 AES 加密落盘 | Secret 注入 JWT；失效时用账号密码 Secret 自动重登 |
 | 运行状态 | 内存 + 本地日志 | KV 快照 + 事件日志 |
-| 状态页 | 完整面板（积分/电源/配置） | 只读状态页 + 重启/暂停/立即保活 |
-| 每日积分 | ✅ | ❌（可按需再加） |
+| 状态页 | 完整面板（积分/电源/配置） | 只读状态页 + 重启/暂停/立即保活/签到 |
+| 每日积分 | ✅ | ✅（每日自动签到领积分 + 余额展示） |
 | sysmon 本机监控 | ✅ | ❌（Workers 无本机概念） |
 
 ## 部署步骤
@@ -66,7 +66,7 @@ npx wrangler secret put PANEL_PASSWORD
 默认只有状态页和 `/api/status`、`/api/health` 是公开的（受 PANEL_PASSWORD 保护）。手动操作默认关闭，需要就在 `wrangler.toml` 的 `[vars]` 加：
 
 ```toml
-ALLOW_MANUAL_TICK = "1"   # 开放 /api/tick 立即保活、/api/open 查实例
+ALLOW_MANUAL_TICK = "1"   # 开放 /api/tick 立即保活、/api/checkin 立即签到、/api/points 刷新积分、/api/open 查实例
 ALLOW_POWER = "1"         # 开放 /api/power 重启/取消排队/重置
 ```
 
@@ -95,7 +95,7 @@ npx wrangler trigger scheduled  # 另一个终端手动触发一轮（部分版�
 凡是走 `wrangler deploy` 或 GitHub Builds 自动部署，Worker 的绑定和 `[vars]` **以 `wrangler.toml` 为准**，在 Cloudflare 界面 Settings 里手动加的 KV 绑定、普通变量、Cron 触发器会被覆盖或删除。
 
 - **KV 绑定**：必须把 `[[kv_namespaces]] binding = "STATE" id = "<你的 namespace ID>"` 写进 `wrangler.toml`。不要只在界面绑 `STATE`，下一次 wrangler 部署就会被清掉。
-- **普通变量**：`MGR_BASE` / `LOGIN_API` / `UA` / `STATUS_TEXT` / `KEEPALIVE_MIN_SEC` / `KEEPALIVE_MAX_SEC` 要改就改 `wrangler.toml`。
+- **普通变量**：`MGR_BASE` / `SAPI_BASE` / `LOGIN_API` / `UA` / `STATUS_TEXT` / `KEEPALIVE_MIN_SEC` / `KEEPALIVE_MAX_SEC` / `CHECKIN_ENABLED` / `CHECKIN_WINDOW` 要改就改 `wrangler.toml`。
 - **Secrets**：`TA_ACCOUNT` / `TA_PASSWORD` / `TA_JWT` / `PANEL_PASSWORD` 不写进 `wrangler.toml`，放界面 Secrets 或 `wrangler secret put`，不会被部署覆盖。
 - **Dashboard Edit code**：只更新脚本内容，通常不会动绑定；但一旦走 GitHub/wrangler 部署，就会按 `wrangler.toml` 重置。不要混用两种配置方式。
 
@@ -126,6 +126,8 @@ PANEL_PASSWORD=面板密码
 | GET | `/api/status` | JSON 状态 + 最近 40 条事件 | — |
 | GET | `/api/health` | 健康检查（无鉴权） | — |
 | POST | `/api/tick` | 立即跑一轮保活 | `ALLOW_MANUAL_TICK=1` |
+| POST | `/api/checkin` | 立即签到（后台执行） | `ALLOW_MANUAL_TICK=1` |
+| POST | `/api/points` | 只刷新积分余额 | `ALLOW_MANUAL_TICK=1` |
 | POST | `/api/open` | 查实例信息与平台服务状态 | `ALLOW_MANUAL_TICK=1` |
 | POST | `/api/power` | `{"action":"restart\|cancel\|rebuild"}` | `ALLOW_POWER=1` |
 | POST | `/api/config` | `{"enabled":true/false}` 暂停/恢复保活 | — |
@@ -138,7 +140,8 @@ PANEL_PASSWORD=面板密码
 - **请求头伪装**：保活请求每轮从 UA 池随机选 Chrome/Edge 指纹，补齐 `Accept`/`Accept-Language`/`Sec-Fetch-*`/`sec-ch-ua*` 等同源 fetch 头；鉴权头（`Cookie: operationToken`、`x-client-platform: web`）原样保留。
 - **JWT 自动续期 + 失败退避**：`obtainJwt` 每次先看 KV 里的动态 JWT（自动重登产生），再看 Secret 注入的静态 JWT；剩余不足 6 小时且配了账号密码 → 调 `loginByPassword` 重登并写回 KV。登录用了 RSA-OAEP / AES-GCM / 滑块识别（纯 WebCrypto + 纯 JS AES-ECB，不依赖 Node 专有 API）。**连续登录失败按 1/2/4/8…30 分钟指数退避**，避免无人值守时高频打登录接口触发风控/锁号；手动点"立即保活"可跳过退避排障。
 - **自愈**：`instance/list` 发现 status=3（关机）或 5（排队）→ 下发一次 `instance/start`，下一轮 list 复验。这样规避了 Workers 单轮 CPU 时限（原版的 90 秒阻塞轮询搬不过来）。
-- **状态持久化**：`state:snapshot`（保活状态）、`state:jwt`（动态 JWT）、`state:events`（最近 100 条事件）。KV 最终一致，状态页可能有几秒延迟，不影响保活。
+- **状态持久化**：`state:snapshot`（保活状态 + 签到状态）、`state:jwt`（动态 JWT）、`state:events`（最近 100 条事件）。KV 最终一致，状态页可能有几秒延迟，不影响保活。
+- **每日签到**（福利社每日登录积分）：`src/welfare.js`，走 `SAPI_BASE`（`/superCowork/sapi`，**与保活的 `MGR_BASE` 不是同一套**）。流程幂等：`checkDayTask` 查今日任务态（`action_status=completed` 视为已签）→ 未签则 `checkTask?type=daily_login` 领取 → 再查一次复核 → `userCenter` 取余额。Cron 每分钟巡检但独立闸门：按**北京时间自然日**判断当天是否已签，且每天只在 `CHECKIN_WINDOW`（默认 `08:00-10:00`）内**随机挑一个时刻**执行，避免每天固定同一秒。失败按 20~60 分钟随机重试，每日最多 5 次；401 会清除 KV 里的 JWT 让下轮重登。签到失败不影响保活主流程。
 
 ## 文件结构
 
@@ -146,8 +149,9 @@ PANEL_PASSWORD=面板密码
 teleagent-worker/
 ├── wrangler.toml        # Worker 配置：Cron、KV binding、环境变量
 ├── src/
-│   ├── index.js         # 入口：scheduled(Cron) + fetch(状态页/API)
+│   ├── index.js         # 入口：scheduled(Cron) + fetch(状态页/API) + 签到调度
 │   ├── keepalive.js     # 保活单轮：list→心跳→换票→start 自愈
+│   ├── welfare.js       # 每日签到：checkDayTask→checkTask→userCenter
 │   ├── login.js         # 登录：RSA-OAEP + AES-GCM + 滑块（Web 版）
 │   ├── aes-ecb.js       # 纯 JS AES-128-ECB（已对 Node 原生验证一致）
 │   └── store.js         # KV 状态层
