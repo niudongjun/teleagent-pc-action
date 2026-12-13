@@ -41,6 +41,17 @@ export function defaultSnapshot() {
     last_interval_sec: null,  // 上一轮随机得到的间隔秒数
     auth_fail_count: 0,       // 自动登录连续失败次数（用于指数退避）
     next_auth_retry_at: null, // 下次允许自动登录的时间戳(ms)，退避期内不再尝试
+    // —— 每日签到（福利社每日登录积分）——
+    points_balance: null,      // 积分余额
+    points_plan: null,         // 套餐名
+    points_updated_at: null,   // 余额刷新时间
+    last_claim_date: null,     // 最近一次成功签到的自然日（北京时间 YYYY-MM-DD）
+    last_claim_at: null,       // 最近一次成功签到时间（ISO）
+    last_claim_status: null,   // claimed / already_claimed / failed
+    last_claim_error: null,    // 最近一次签到失败原因
+    claim_attempt_date: null,  // 失败计数所属自然日（跨天自动清零）
+    claim_fail_count: 0,       // 当日签到连续失败次数
+    next_claim_at: null,       // 下次应签到的时间戳(ms)
     updated_at: null,
   };
 }
